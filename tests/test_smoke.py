@@ -155,6 +155,50 @@ class EssayVideoStudioTests(unittest.TestCase):
                 self.assertTrue(pub["zh"]["keywords"])
                 self.assertTrue((proj_dir / "deliverables" / "publish.md").is_file())
                 self.assertTrue((proj_dir / "deliverables" / "publish.json").is_file())
+                publish_md = (proj_dir / "deliverables" / "publish.md").read_text(encoding="utf-8")
+                self.assertIn("Upload checklist", publish_md)
+                self.assertIn("Route B", publish_md)
+
+    def test_social_posts_weighted_limit_and_render(self) -> None:
+        from types import SimpleNamespace
+
+        from essay_video import social
+
+        self.assertEqual(social.weighted_len("abc"), 3)
+        self.assertEqual(social.weighted_len("中文"), 4)
+        self.assertEqual(social.weighted_len("see https://lnkd.in/g_dszcQN now"), 4 + 23 + 4)
+
+        drafts = {
+            "zh": {"linkedin": "钩子问题？\n\n反思两句。\n\n短片一支。",
+                   "twitter": "当 AI 把「够好」变免费，什么开始稀缺？\n\n一支短片。"},
+            "en": {"linkedin": "Hook?\n\nReflection.\n\nA short video essay.",
+                   "twitter": "When AI makes \"good enough\" free, what becomes scarce?\n\nShort video essay."},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "plan").mkdir(parents=True)
+            social_path = root / "plan" / "social.json"
+            social_path.write_text(json.dumps(drafts, ensure_ascii=False), encoding="utf-8")
+            proj = SimpleNamespace(langs=["zh", "en"], name="demo")
+
+            result = social.build_social(root, proj)
+            self.assertEqual(set(result), {"zh", "en"})
+            self.assertTrue((root / "deliverables" / "linkedin_post.md").is_file())
+            twitter_md = (root / "deliverables" / "twitter_post.md").read_text(encoding="utf-8")
+            self.assertIn("含链接", twitter_md)
+
+            # An over-length X post (140 CJK chars = 280 weighted + 23 link) must fail.
+            social_path.write_text(
+                json.dumps({"zh": {"linkedin": "x", "twitter": "长" * 140}}, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError):
+                social.build_social(root, SimpleNamespace(langs=["zh"], name="demo"))
+
+            # A missing draft must fail with an actionable message.
+            social_path.write_text(json.dumps({"zh": {"linkedin": "x"}}), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                social.build_social(root, SimpleNamespace(langs=["zh"], name="demo"))
 
 
 if __name__ == "__main__":

@@ -9,11 +9,13 @@ Designed to work **with any AI Coding Agent** (Antigravity, Claude Code, Codex, 
 - **Agent- & LLM-Agnostic**:
   - Let your Coding Agent directly translate manuscripts, write visual search queries, screen candidate images, and edit `plan/storyboard.json` — or optionally run `videoctl plan` against any OpenAI-compatible endpoint (`LLM_BASE_URL` / `LLM_API_KEY`).
 - **Low-Cost, Modular Steps**:
-  - Top-level subcommands (`start`, `plan`, `configure`, `pick`, `image`, `library`, `status`, `archive`, `verify-archive`, `restore`) and `--steps` pipeline stages (`configure`, `fetch`, `review`, `tts`, `speech`, `timeline`, `subtitles`, `thumb`, `video`, `verify`, `export`) are all individually resumable and replaceable.
+  - Top-level subcommands (`start`, `plan`, `configure`, `pick`, `image`, `thumb`, `tracks`, `publish`, `social`, `library`, `status`, `archive`, `verify-archive`, `restore`) and `--steps` pipeline stages (`configure`, `fetch`, `review`, `tts`, `speech`, `timeline`, `subtitles`, `thumb`, `video`, `verify`, `export`) are all individually resumable and replaceable.
 - **Voice Cloning + Acoustic QC**:
   - Integrates with ComfyUI (`AILab_Qwen3TTSVoiceClone_Advanced`) with anti-loop token capping, `faster-whisper` ASR verification (`initial_prompt`-seeded), `highpass` + `afftdn` denoising, and VAD-guarded pause cleanup that protects sentence tails.
 - **Multi-Language Natural Timelines**:
   - Separate natural timelines per language (`timeline: natural`) so faster languages never stall waiting for slower translations, plus per-language CJK/Latin thumbnail font selection (Linux & macOS).
+- **Publishing & Promotion Kit**:
+  - Per-language YouTube metadata (title, description with chapters & image credits, keywords) plus a generated upload checklist (separate videos vs. multi-language audio tracks), and LinkedIn / X post drafts — X drafts are validated against the weighted 280-character limit (CJK counts 2, every URL counts 23).
 - **Private Asset Separation**:
   - Keep `assets/voices/`, `assets/library/`, `projects/`, `settings.yaml`, and `.env` locally (gitignored) while sharing the reusable toolchain cleanly on GitHub.
 
@@ -64,10 +66,14 @@ cp .env.example .env
 ./toolchain/videoctl tracks my-essay --mode shared    # scene-aligned video + tracks + multitrack MP4
 
 # 9. Generate YouTube publishing metadata (Title, Description with chapters & credits, Keywords/Tags)
-./toolchain/videoctl publish my-essay                 # writes deliverables/publish.md & publish.json
+./toolchain/videoctl publish my-essay                 # writes deliverables/publish.md & publish.json (+ upload checklist)
+
+# 10. Draft LinkedIn / X promotion posts per language
+./toolchain/videoctl social my-essay --llm            # or write plan/social.json ({lang: {linkedin, twitter}}) and run without --llm
+#   -> deliverables/linkedin_post.md & twitter_post.md (X drafts checked against the weighted 280 limit)
 ```
 
-Deliverables are exported to `projects/<id>/deliverables/` (`.mp4`, `_thumb.jpg`, `.srt`, `credits.md`, `credits.json`, `publish.md`, `publish.json`, plus `audio_tracks/` and `youtube_multitrack/` when using `tracks`).
+Deliverables are exported to `projects/<id>/deliverables/` (`.mp4`, `_thumb.jpg`, `.srt`, `credits.md`, `credits.json`, `publish.md`, `publish.json`, `linkedin_post.md`, `twitter_post.md`, plus `audio_tracks/` and `youtube_multitrack/` when using `tracks`).
 
 ## Using With an AI Coding Agent
 

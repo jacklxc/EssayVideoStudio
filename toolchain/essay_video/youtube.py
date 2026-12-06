@@ -179,6 +179,64 @@ def _format_chapter_ts(sec: float) -> str:
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m:02d}:{s:02d}"
 
 
+def _upload_checklist(root: Path, proj) -> list[str]:
+    """Procedural YouTube upload checklist generated from the deliverables on disk."""
+    d = root / "deliverables"
+    multi = d / "youtube_multitrack"
+    tracks = d / "audio_tracks"
+    master = proj.master if hasattr(proj, "master") and proj.master in proj.langs else proj.langs[0]
+    shared_base = multi / f"{proj.name}_shared_{master}.mp4"
+    multitrack_mp4 = multi / f"{proj.name}_multitrack.mp4"
+
+    lines = ["## Upload checklist", ""]
+    separate = [c for c in proj.langs if (d / f"{proj.name}_{c}.mp4").is_file()]
+    if separate:
+        lines += [
+            "### Route A — separate video per language",
+            "",
+        ]
+        for code in separate:
+            parts = [f"`{proj.name}_{code}.mp4`"]
+            if (d / f"{proj.name}_{code}_thumb.jpg").is_file():
+                parts.append(f"cover `{proj.name}_{code}_thumb.jpg`")
+            if (d / f"{proj.name}_{code}.srt").is_file():
+                parts.append(f"subtitles `{proj.name}_{code}.srt`")
+            lines.append(f"- {code}: upload " + ", ".join(parts) + f" + this language's Title/Description/Keywords above")
+        if tracks.is_dir() and any(tracks.glob(f"{proj.name}_*.m4a")):
+            lines += ["", f"Standalone audio (reuse or re-edit): `{tracks.relative_to(root)}/`"]
+        lines.append("")
+    if multi.is_dir() and (shared_base.is_file() or multitrack_mp4.is_file()):
+        lines += [
+            "### Route B — one video, YouTube multi-language audio tracks",
+            "",
+        ]
+        if shared_base.is_file():
+            lines.append(f"- Upload the shared-timeline base video `{shared_base.name}`")
+        else:
+            lines.append(f"- Re-run `videoctl tracks {proj.name} --mode shared` to build the base video")
+        for code in proj.langs:
+            track = multi / f"{proj.name}_{code}_track.m4a"
+            srt = multi / f"{proj.name}_{code}.srt"
+            if track.is_file():
+                item = f"- Add {code} audio track `{track.name}`"
+                if srt.is_file():
+                    item += f" + subtitles `{srt.name}`"
+                lines.append(item)
+        lines += [
+            f"- `{multitrack_mp4.name}` (if present) is a single-file backup with all tracks embedded",
+            "- Per-language Title/Description/Keywords still come from the sections above",
+            "",
+        ]
+    lines += [
+        "### Before uploading",
+        "",
+        "- Covers are 1280×720 (enforced at build); eyeball them once for text rendering.",
+        "- Keep the AI-generation disclosure in each language's Description.",
+        "- Chapters and image credits (when present) live in each Description above.",
+    ]
+    return lines
+
+
 def build_publish(root: Path, proj, *, use_llm: bool = False, force: bool = False) -> dict:
     """Generate YouTube-ready title, description (with chapters & credits), and keywords per language."""
     sb_path = root / "plan" / "storyboard.json"
@@ -272,6 +330,8 @@ def build_publish(root: Path, proj, *, use_llm: bool = False, force: bool = Fals
             f"### Keywords / Tags",
             ", ".join(keywords),
         ])
+
+    md_lines += [""] + _upload_checklist(root, proj)
 
     out_dir = root / "deliverables"
     out_dir.mkdir(parents=True, exist_ok=True)

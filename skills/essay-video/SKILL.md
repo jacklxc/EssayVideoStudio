@@ -1,7 +1,7 @@
 ---
 name: essay-video
 description: Turn a manuscript or existing narration into a single- or multi-language essay video using EssayVideoStudio.
-version: 3.0.0
+version: 3.1.0
 license: MIT
 ---
 
@@ -48,6 +48,11 @@ Use this skill for turning UTF-8 Markdown/text essays into narrated static-frame
      ```
    - Generate YouTube publishing metadata (title, description with chapter timestamps & image credits, and keyword/tag list):
      - Write `projects/<id>/plan/publish.json` directly (with per-language `title`, `description`, `keywords`) and run `./toolchain/videoctl publish <id>`, or run `./toolchain/videoctl publish <id> --llm` to generate via the configured LLM. Outputs land in `deliverables/publish.md` and `deliverables/publish.json`.
+     - `publish.md` ends with a generated **upload checklist**: Route A (separate video per language: mp4 + cover + SRT + that language's metadata) and Route B (one shared-timeline video + per-language audio tracks & SRTs from `youtube_multitrack/`, uploaded via YouTube's multi-language audio feature).
+6. **Promote (LinkedIn / X)**:
+   - Write `projects/<id>/plan/social.json` as `{lang: {linkedin, twitter}}` (agent-drafted or via `./toolchain/videoctl social <id> --llm`), then run `./toolchain/videoctl social <id>`. Outputs: `deliverables/linkedin_post.md` and `deliverables/twitter_post.md`.
+   - House style: localize per language (never translate literally); structure = one-sentence question hook → 2–4 aphoristic first-person reflections on the video's core tension → one "short video essay" line → link appended at posting. No hashtags/emoji by default; AI-generation disclosure stays in the video description.
+   - X drafts are hard-validated against the weighted 280 limit: CJK/fullwidth characters count 2, every URL counts 23 (the check already includes the link). Over-length drafts fail with the exact count.
 
 ## Engineering Rules & Hard-Won Lessons
 

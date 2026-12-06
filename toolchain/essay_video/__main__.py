@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 from pipeline import config as visual_config, fetch, pick, review
 from pipeline_ml import align, assemble, config, subtitle, thumb, tts, video
 
-from . import archive, project, speech, visuals, youtube
+from . import archive, project, social, speech, visuals, youtube
 
 STEPS = ("configure", "fetch", "review", "tts", "speech", "timeline", "subtitles", "thumb", "video", "verify", "export")
 DEFAULT = ("review", "tts", "speech", "timeline", "subtitles", "thumb", "video", "verify", "export")
@@ -183,7 +183,7 @@ def main():
     new.add_argument("--id")
     new.add_argument("--lang", choices=project.LANGS, default="zh")
     new.add_argument("--translation", action="append", default=[], metavar="LANG=FILE")
-    for command in ("status", "configure", "plan", "pick", "image", "thumb", "tracks", "publish", "archive"):
+    for command in ("status", "configure", "plan", "pick", "image", "thumb", "tracks", "publish", "social", "archive"):
         sub.add_parser(command).add_argument("id")
     sub.add_parser("library", help="列出 assets/library 中可用的本地复用素材")
     sub.add_parser("run", aliases=["resume"]).add_argument("id")
@@ -210,6 +210,9 @@ def main():
     pub = sub.choices["publish"]
     pub.add_argument("--llm", action="store_true", help="调用配置的 LLM 生成描述与关键词")
     pub.add_argument("--force", action="store_true")
+    soc = sub.choices["social"]
+    soc.add_argument("--llm", action="store_true", help="调用配置的 LLM 起草 LinkedIn/X 帖子")
+    soc.add_argument("--force", action="store_true")
     runner = sub.choices["run"]
     runner.add_argument("--steps", nargs="+", choices=STEPS)
     runner.add_argument("--scene", action="append")
@@ -297,6 +300,10 @@ def main():
             elif args.command == "publish":
                 p = media(root)
                 result = youtube.build_publish(root, p, use_llm=args.llm, force=args.force)
+                print(json.dumps(result, ensure_ascii=False, indent=2))
+            elif args.command == "social":
+                p = media(root)
+                result = social.build_social(root, p, use_llm=args.llm, force=args.force)
                 print(json.dumps(result, ensure_ascii=False, indent=2))
             elif args.command in ("run", "resume"):
                 try:
