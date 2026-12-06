@@ -1,0 +1,281 @@
+"""YouTube thumbnail customization and standalone / multi-language audio track exports."""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import yaml
+from PIL import Image
+
+from pipeline_ml import align, subtitle, thumb, video
+from . import project as proj_mod
+
+ISO_639_2 = {"zh": "zho", "en": "eng", "ja": "jpn", "ko": "kor"}
+
+
+def _atomic_copy(src: Path, dst: Path) -> Path:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    pending = dst.with_name(f".{dst.name}.pending")
+    shutil.copy2(src, pending)
+    pending.replace(dst)
+    return dst
+
+
+def _transcode_m4a(src: Path, dst: Path) -> Path:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    pending = dst.with_name(f".{dst.name}.pending.m4a")
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-i", str(src), "-vn",
+         "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(pending)],
+        check=True,
+    )
+    pending.replace(dst)
+    return dst
+
+
+def _probe_duration(path: Path) -> float:
+    out = subprocess.check_output(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+        text=True,
+    ).strip()
+    return float(out)
+
+
+def render_thumbnails(
+    root: Path,
+    proj,
+    langs: list[str] | None = None,
+    *,
+    background: str = "",
+    title: str = "",
+    kicker: str = "",
+    footer: str = "",
+    title_size: int | None = None,
+    font: str = "",
+    export_to_deliverables: bool = True,
+) -> dict[str, str]:
+    """Customize thumb settings (optional), render 1280x720 covers, and export."""
+    targets = langs or list(proj.langs)
+    overrides = {
+        k: v for k, v in (
+            ("background", background),
+            ("title", title),
+            ("kicker", kicker),
+            ("footer", footer),
+            ("title_size", title_size),
+            ("font", font),
+        ) if v not in ("", None)
+    }
+    if overrides:
+        cfg_path = root / "project.yaml"
+        raw = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+        for code in targets:
+            lang_cfg = raw.setdefault("languages", {}).setdefault(code, {})
+            t_cfg = lang_cfg.setdefault("thumb", {})
+            t_cfg.update(overrides)
+            proj.cfg.setdefault("languages", {}).setdefault(code, {}).setdefault("thumb", {}).update(overrides)
+        pending = cfg_path.with_name(".project.yaml.pending")
+        pending.write_text(yaml.safe_dump(raw, allow_unicode=True, sort_keys=False), encoding="utf-8")
+        pending.replace(cfg_path)
+
+    built = thumb.build(proj, targets)
+    for code, img_path in built.items():
+        p = Path(img_path)
+        with Image.open(p) as im:
+            if im.size != (1280, 720):
+                raise ValueError(f"{code} 封面尺寸应为 1280x720，实际 {im.size}")
+            im.verify()
+        if export_to_deliverables:
+            _atomic_copy(p, root / "deliverables" / f"{proj.name}_{code}_thumb.jpg")
+    return built
+
+
+def export_tracks(
+    root: Path,
+    proj,
+    *,
+    mode: str = "natural",
+    langs: list[str] | None = None,
+    speedup: float = 1.0,
+) -> dict:
+    """Export YouTube-ready standalone audio tracks or aligned multi-language audio deliverables."""
+    targets = langs or list(proj.langs)
+    summary: dict = {"natural": {}, "shared": {}}
+
+    if mode in ("natural", "both"):
+        missing_tl = [c for c in targets if not (proj.dir / f"timeline_{c}.json").is_file()]
+        if missing_tl:
+            align.build_natural(proj, missing_tl)
+        out_dir = root / "deliverables" / "audio_tracks"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        for code in targets:
+            tl = json.loads((proj.dir / f"timeline_{code}.json").read_text(encoding="utf-8"))
+            src_mp3 = Path(tl["aligned"])
+            dst_mp3 = _atomic_copy(src_mp3, out_dir / f"{proj.name}_{code}.mp3")
+            dst_m4a = _transcode_m4a(src_mp3, out_dir / f"{proj.name}_{code}.m4a")
+            summary["natural"][code] = {
+                "mp3": str(dst_mp3),
+                "m4a": str(dst_m4a),
+                "duration_s": round(_probe_duration(dst_m4a), 3),
+            }
+        print(f"TRACKS_NATURAL {out_dir}")
+
+    if mode in ("shared", "both"):
+        work_dir = root / "work" / "youtube_shared"
+        tl_data = align.build_scene_slot(proj, targets, speedup=speedup, out_dir=work_dir)
+        tl_path = work_dir / "timeline_slot.json"
+        out_dir = root / "deliverables" / "youtube_multitrack"
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+        silent = video._montage(proj, tl_data["scenes"], float(tl_data.get("gap", 0)), "yt_shared")
+        total_s = float(tl_data["total_s"])
+        tracks_m4a: list[tuple[str, Path]] = []
+
+        for code in targets:
+            src_mp3 = Path(tl_data["languages"][code]["aligned"])
+            dst_mp3 = _atomic_copy(src_mp3, out_dir / f"{proj.name}_{code}_track.mp3")
+            dst_m4a = _transcode_m4a(src_mp3, out_dir / f"{proj.name}_{code}_track.m4a")
+            dur_m4a = _probe_duration(dst_m4a)
+            if abs(dur_m4a - total_s) > 0.35:
+                raise ValueError(f"{code} 共享音轨时长偏差过大：{dur_m4a:.2f}s vs {total_s:.2f}s")
+            tracks_m4a.append((code, dst_m4a))
+            summary["shared"][code] = {
+                "mp3": str(dst_mp3),
+                "m4a": str(dst_m4a),
+                "duration_s": round(dur_m4a, 3),
+            }
+
+        subtitle.build(proj, targets, timeline_path=tl_path, out_dir=out_dir)
+
+        master = proj.master if proj.master in targets else targets[0]
+        master_mp3 = Path(tl_data["languages"][master]["aligned"])
+        base_mp4 = out_dir / f"{proj.name}_shared_{master}.mp4"
+        video._mux(silent, master_mp3, base_mp4)
+        summary["shared"]["shared_video"] = str(base_mp4)
+
+        multi_mp4 = out_dir / f"{proj.name}_multitrack.mp4"
+        pending_mp4 = multi_mp4.with_name(f".{multi_mp4.name}.pending.mp4")
+        cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(silent)]
+        for _, m4a in tracks_m4a:
+            cmd.extend(["-i", str(m4a)])
+        cmd.extend(["-map", "0:v:0"])
+        for idx, (code, _) in enumerate(tracks_m4a, 1):
+            cmd.extend(["-map", f"{idx}:a:0", f"-metadata:s:a:{idx - 1}", f"language={ISO_639_2.get(code, code)}"])
+        cmd.extend(["-c:v", "copy", "-c:a", "copy", "-shortest", "-movflags", "+faststart", str(pending_mp4)])
+        subprocess.run(cmd, check=True)
+        pending_mp4.replace(multi_mp4)
+        summary["shared"]["multitrack_video"] = str(multi_mp4)
+        print(f"TRACKS_SHARED {out_dir}")
+
+    return summary
+
+
+def _format_chapter_ts(sec: float) -> str:
+    total = max(0, int(round(sec)))
+    h, rem = divmod(total, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m:02d}:{s:02d}"
+
+
+def build_publish(root: Path, proj, *, use_llm: bool = False, force: bool = False) -> dict:
+    """Generate YouTube-ready title, description (with chapters & credits), and keywords per language."""
+    sb_path = root / "plan" / "storyboard.json"
+    storyboard = proj_mod.read_json(sb_path) if sb_path.is_file() else {"titles": {}, "scenes": []}
+    plan_pub_path = root / "plan" / "publish.json"
+    plan_pub = proj_mod.read_json(plan_pub_path) if plan_pub_path.is_file() else {}
+    credits_path = root / "visuals" / "credits.json"
+    credits = proj_mod.read_json(credits_path) if credits_path.is_file() else []
+
+    if use_llm and (force or not plan_pub):
+        prompt = (
+            "Return one JSON object mapping each language code to "
+            "{title, description, keywords} (keywords: list of 8-12 concise YouTube search tags). "
+            "Keep claims faithful to the text. Languages: "
+            f"{list(proj.langs)}.\n"
+            + json.dumps(
+                {
+                    "titles": storyboard.get("titles", {}),
+                    "scenes": [{k: sc.get("text", {})} for k, sc in enumerate(storyboard.get("scenes", []))],
+                },
+                ensure_ascii=False,
+            )
+        )
+        plan_pub = proj_mod.chat_json(prompt)
+        proj_mod.write_json(plan_pub_path, plan_pub)
+
+    credit_lines = [
+        f"- {c.get('scene')}/{c.get('file')}: {c.get('title', '')} — {c.get('creator', '')} ({c.get('license', '')}) {c.get('landing', '')}".strip()
+        for c in credits
+        if c.get("landing") or c.get("title")
+    ]
+
+    result: dict[str, dict] = {}
+    md_lines = ["# YouTube 发布元数据（Title / Description / Keywords）"]
+    for code in proj.langs:
+        entry = plan_pub.get(code, {}) if isinstance(plan_pub, dict) else {}
+        title = str(
+            entry.get("title")
+            or storyboard.get("titles", {}).get(code)
+            or proj.cfg.get("languages", {}).get(code, {}).get("thumb", {}).get("title")
+            or proj.cfg.get("title")
+            or proj.name
+        ).replace("\n", " ").strip()
+
+        scenes = storyboard.get("scenes", [])
+        body_paras = [sc.get("text", {}).get(code, "").strip() for sc in scenes[1:] if sc.get("text", {}).get(code)]
+        desc_parts = []
+        if entry.get("description"):
+            desc_parts.append(str(entry["description"]).strip())
+        elif body_paras:
+            desc_parts.append("\n\n".join(body_paras[:2]))
+            if len(body_paras) > 2 and any(k in body_paras[-1].lower() for k in ("disclaimer", "声明", "注記")):
+                desc_parts.append(body_paras[-1])
+
+        tl_file = root / f"timeline_{code}.json"
+        if tl_file.is_file():
+            tl = proj_mod.read_json(tl_file)
+            chapters = [f"{_format_chapter_ts(sc['start'])} {sc['id']}" for sc in tl.get("scenes", [])]
+            if chapters:
+                desc_parts.append("Chapters:\n" + "\n".join(chapters))
+
+        if credit_lines:
+            desc_parts.append("Image Credits:\n" + "\n".join(credit_lines))
+
+        description = "\n\n".join(p for p in desc_parts if p)
+
+        raw_kw = entry.get("keywords") or entry.get("tags") or []
+        if isinstance(raw_kw, str):
+            keywords = [k.strip() for k in raw_kw.split(",") if k.strip()]
+        else:
+            keywords = [str(k).strip() for k in raw_kw if str(k).strip()]
+        if not keywords:
+            q_words = []
+            for sc in scenes:
+                for q in sc.get("queries", []):
+                    if q not in q_words:
+                        q_words.append(q)
+            keywords = q_words[:12]
+
+        result[code] = {"title": title, "description": description, "keywords": keywords}
+        md_lines.extend([
+            "",
+            f"## {code}",
+            "",
+            f"### Title",
+            title,
+            "",
+            f"### Description",
+            description,
+            "",
+            f"### Keywords / Tags",
+            ", ".join(keywords),
+        ])
+
+    out_dir = root / "deliverables"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    proj_mod.write_json(out_dir / "publish.json", result)
+    proj_mod.write(out_dir / "publish.md", "\n".join(md_lines) + "\n")
+    print(f"PUBLISH {out_dir / 'publish.md'}")
+    return result

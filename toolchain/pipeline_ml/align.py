@@ -126,20 +126,50 @@ def build_natural(proj: Project, langs: list[str] | None = None) -> dict:
     return result
 
 
-def build_scene_slot(proj: Project, langs: list[str] | None = None, speedup: float = 1.0) -> dict:
-    """场景等长（多音轨单视频用）。"""
+def _seg_wave(proj: Project, lang: str, sid: str, wavd: Path, sr: int | None) -> tuple[Path, float, int]:
+    """Return (wav_path, duration_s, sample_rate), preferring speech-cleaned edited_wav."""
+    options = proj.cfg.get("languages", {}).get(lang, {})
+    edited_dir = proj.p(options["edited_wav"]) if options.get("edited_wav") else None
+    if edited_dir:
+        w = edited_dir / f"{sid}.wav"
+        with wave.open(str(w), "rb") as audio:
+            rate = audio.getframerate()
+            if (audio.getnchannels(), audio.getsampwidth()) != (1, 2):
+                raise ValueError(f"{w}: edited audio must use mono PCM16")
+            if sr is not None and rate != sr:
+                raise ValueError(f"{w}: inconsistent edited sample rate {rate} != {sr}")
+            return w, audio.getnframes() / rate, rate
+    src = _seg_path(proj, lang, sid)
+    rate = sr or _sr(src)
+    w = _wav(proj, lang, sid, wavd, rate)
+    return w, dur(w), rate
+
+
+def build_scene_slot(proj: Project, langs: list[str] | None = None, speedup: float = 1.0,
+                     out_dir: Path | None = None) -> dict:
+    """场景等长（YouTube 多语言音轨 / 单视频切音轨用）。"""
     langs = langs or list(proj.langs)
     gap = proj.gap
-    gap_inner = float(proj.cfg.get("gap_inner", 0.5))
+    default_inner = float(proj.cfg.get("gap_inner", 0.5))
     scene_ids = proj.scene_ids()
 
     scene_dur, scene_segs = {l: {} for l in langs}, {l: {} for l in langs}
-    for sc in scene_ids:
-        for l in langs:
+    lang_inner, lang_sr = {}, {}
+    for l in langs:
+        options = proj.cfg.get("languages", {}).get(l, {})
+        lang_inner[l] = float(options.get("gap_inner", default_inner))
+        wavd = proj.lang(l).segments_dir / "wav"
+        wavd.mkdir(exist_ok=True)
+        sr = None
+        for sc in scene_ids:
             segs = proj.scene_segments(sc, l)
             scene_segs[l][sc] = segs
-            scene_dur[l][sc] = sum(dur(_seg_path(proj, l, s)) for s in segs) \
-                + gap_inner * max(len(segs) - 1, 0)
+            d_sum = 0.0
+            for s in segs:
+                _, d_seg, sr = _seg_wave(proj, l, s, wavd, sr)
+                d_sum += d_seg
+            scene_dur[l][sc] = d_sum + lang_inner[l] * max(len(segs) - 1, 0)
+        lang_sr[l] = sr or 24000
 
     slot = {sc: max(scene_dur[l][sc] for l in langs) / speedup for sc in scene_ids}
     timeline, t = [], 0.0
@@ -149,41 +179,44 @@ def build_scene_slot(proj: Project, langs: list[str] | None = None, speedup: flo
                          "end": round(t + slot[sc] + nxt, 3)})
         t += slot[sc] + nxt
     total = round(t, 3)
-    out = {"policy": "scene_slot", "gap": gap, "gap_inner": gap_inner, "total_s": total,
+    out = {"policy": "scene_slot", "gap": gap, "gap_inner": default_inner, "total_s": total,
            "scenes": timeline, "languages": {}}
 
     for l in langs:
         ls = proj.lang(l)
         wavd = ls.segments_dir / "wav"
         wavd.mkdir(exist_ok=True)
+        sr = lang_sr[l]
+        inner = lang_inner[l]
         parts, cues, cur = [], [], 0.0
         for i, item in enumerate(timeline):
             sc, slot_d = item["id"], item["slot"]
             segs = scene_segs[l][sc]
-            sr = _sr(_seg_path(proj, l, segs[0]))
             pad = max(slot_d - scene_dur[l][sc], 0.0)
             for j, sid in enumerate(segs):
-                w = _wav(proj, l, sid, wavd, sr)
-                d = dur(w)
+                w, d, _ = _seg_wave(proj, l, sid, wavd, sr)
                 parts.append(w)
                 cues.append({"start": round(cur, 3), "end": round(cur + d, 3), "id": sid})
                 cur += d
                 if j < len(segs) - 1:
-                    parts.append(_sil(wavd, gap_inner, sr, f"in{i}_{j}"))
-                    cur += gap_inner
+                    parts.append(_sil(wavd, inner, sr, f"in{i}_{j}"))
+                    cur += inner
                 else:
                     sil_d = pad + (gap if i < len(timeline) - 1 else 0.0)
                     if sil_d > 0.02:
                         parts.append(_sil(wavd, sil_d, sr, f"out{i}"))
                         cur += sil_d
-        mp3 = ls.segments_dir / f"{proj.name}_{l}_aligned.mp3"
+        base_dir = out_dir or ls.segments_dir
+        base_dir.mkdir(parents=True, exist_ok=True)
+        mp3 = base_dir / f"{proj.name}_{l}_aligned_slot.mp3" if out_dir else (ls.segments_dir / f"{proj.name}_{l}_aligned.mp3")
         actual = _encode(parts, mp3, total)
         out["languages"][l] = {"aligned": str(mp3), "duration_s": round(actual, 3),
                                "cues": cues, "segments": len(cues)}
         print(f"[align {l}] {actual:.1f}s (目标 {total:.1f}s) -> {mp3}")
 
-    (proj.dir / "timeline.json").write_text(json.dumps(out, ensure_ascii=False, indent=1))
-    print(f"[align] 共享时间轴 {total:.1f}s ({total/60:.1f} 分钟) -> timeline.json")
+    tl_path = (out_dir / "timeline_slot.json") if out_dir else (proj.dir / "timeline.json")
+    tl_path.write_text(json.dumps(out, ensure_ascii=False, indent=1))
+    print(f"[align] 共享时间轴 {total:.1f}s ({total/60:.1f} 分钟) -> {tl_path.name}")
     return out
 
 

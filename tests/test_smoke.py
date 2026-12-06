@@ -15,8 +15,8 @@ if str(TOOLCHAIN) not in sys.path:
 
 from PIL import Image
 
-from essay_video import project, visuals
-from pipeline_ml import comfy, thumb
+from essay_video import project, visuals, youtube
+from pipeline_ml import align, comfy, subtitle, thumb
 
 
 class EssayVideoStudioTests(unittest.TestCase):
@@ -94,6 +94,67 @@ class EssayVideoStudioTests(unittest.TestCase):
             self.assertEqual(thumb._pick_font("zh"), "/System/Library/Fonts/PingFang.ttc")
             self.assertEqual(thumb._pick_font("ja"), "/System/Library/Fonts/ヒラギノ角ゴシック W6.ttc")
             self.assertEqual(thumb._pick_font("en"), "/System/Library/Fonts/Supplemental/Arial Bold.ttf")
+
+    def test_thumb_and_shared_youtube_tracks_e2e(self) -> None:
+        import subprocess
+        import wave
+        from essay_video.__main__ import media
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "settings.yaml").write_text(
+                (REPO_ROOT / "settings.example.yaml").read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            zh_md = root / "zh.md"
+            en_md = root / "en.md"
+            zh_md.write_text("# 封面标题\n\n第一段测试正文。\n", encoding="utf-8")
+            en_md.write_text("# Cover Title\n\nFirst test paragraph.\n", encoding="utf-8")
+
+            with patch.object(project, "ROOT", root), patch.object(visuals, "ROOT", root):
+                proj_dir = project.initialize(zh_md, "yt-demo", "zh", {"en": en_md})
+                for sid in ("s01", "s02"):
+                    img = proj_dir / "visuals" / "final" / sid / "01.jpg"
+                    img.parent.mkdir(parents=True, exist_ok=True)
+                    Image.new("RGB", (1280, 720), (30, 50, 70)).save(img)
+
+                # Create short valid mono PCM16 cleaned WAVs + sentence cues
+                for lang, dur_s in (("zh", 0.6), ("en", 1.0)):
+                    cues = {}
+                    for seg_id in ("S01_01", "S02_01"):
+                        wav_p = proj_dir / "audio" / lang / "clean" / f"{seg_id}.wav"
+                        wav_p.parent.mkdir(parents=True, exist_ok=True)
+                        nframes = int(24000 * dur_s)
+                        with wave.open(str(wav_p), "wb") as wf:
+                            wf.setparams((1, 2, 24000, 0, "NONE", "not compressed"))
+                            wf.writeframes(b"\x00\x00" * nframes)
+                        cues[seg_id] = [{"start": 0.0, "end": dur_s, "text": seg_id}]
+                    (proj_dir / "plan" / "cues" / f"{lang}.json").parent.mkdir(parents=True, exist_ok=True)
+                    (proj_dir / "plan" / "cues" / f"{lang}.json").write_text(json.dumps(cues), encoding="utf-8")
+
+                p = media(proj_dir)
+                align.build_natural(p)
+                thumbs = youtube.render_thumbnails(
+                    proj_dir, p, langs=["zh"], kicker="TEST · {mmss}", title_size=64
+                )
+                self.assertTrue((proj_dir / "deliverables" / "yt-demo_zh_thumb.jpg").is_file())
+                self.assertEqual(len(thumbs), 1)
+
+                res = youtube.export_tracks(proj_dir, p, mode="both")
+                self.assertTrue(Path(res["natural"]["zh"]["m4a"]).is_file())
+                self.assertTrue(Path(res["shared"]["multitrack_video"]).is_file())
+                # Verify multitrack MP4 actually contains 2 audio streams
+                streams = json.loads(subprocess.check_output(
+                    ["ffprobe", "-v", "error", "-show_streams", "-of", "json", res["shared"]["multitrack_video"]]
+                ))["streams"]
+                audio_streams = [s for s in streams if s["codec_type"] == "audio"]
+                self.assertEqual(len(audio_streams), 2)
+
+                pub = youtube.build_publish(proj_dir, p)
+                self.assertIn("zh", pub)
+                self.assertTrue(pub["zh"]["keywords"])
+                self.assertTrue((proj_dir / "deliverables" / "publish.md").is_file())
+                self.assertTrue((proj_dir / "deliverables" / "publish.json").is_file())
 
 
 if __name__ == "__main__":

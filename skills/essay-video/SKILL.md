@@ -35,6 +35,19 @@ Use this skill for turning UTF-8 Markdown/text essays into narrated static-frame
    ./toolchain/videoctl resume <id>
    ```
    Or run individual steps: `--steps tts`, `--steps speech`, `--steps timeline subtitles thumb video verify export`.
+5. **YouTube thumbnails & multi-language audio tracks**:
+   - Customize and re-export 1280×720 covers without re-rendering video:
+     ```bash
+     ./toolchain/videoctl thumb <id> [--lang zh] [--bg final/s05/01.jpg] [--title "..."] [--kicker "..."] [--size 72]
+     ```
+     Always visually inspect rendered `_thumb.jpg` files before uploading.
+   - Export standalone audio tracks or a scene-synchronized YouTube Multi-Language Audio bundle:
+     ```bash
+     ./toolchain/videoctl tracks <id> --mode natural   # -> deliverables/audio_tracks/
+     ./toolchain/videoctl tracks <id> --mode shared    # -> deliverables/youtube_multitrack/ (equal-length tracks + multitrack MP4 + aligned SRT)
+     ```
+   - Generate YouTube publishing metadata (title, description with chapter timestamps & image credits, and keyword/tag list):
+     - Write `projects/<id>/plan/publish.json` directly (with per-language `title`, `description`, `keywords`) and run `./toolchain/videoctl publish <id>`, or run `./toolchain/videoctl publish <id> --llm` to generate via the configured LLM. Outputs land in `deliverables/publish.md` and `deliverables/publish.json`.
 
 ## Engineering Rules & Hard-Won Lessons
 

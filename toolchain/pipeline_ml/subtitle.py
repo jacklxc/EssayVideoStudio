@@ -27,17 +27,26 @@ def wrap(text: str, width: int = 42) -> str:
     return text[:cut].strip() + "\n" + text[cut:].strip()
 
 
-def build(proj: Project, langs: list[str] | None = None, width: int = 42) -> dict:
+def build(proj: Project, langs: list[str] | None = None, width: int = 42,
+          timeline_path: Path | None = None, out_dir: Path | None = None) -> dict:
     out = {}
     for code in (langs or list(proj.langs)):
         per = proj.dir / f"timeline_{code}.json"
-        if per.exists():
+        if timeline_path is not None:
+            shared = json.loads(timeline_path.read_text(encoding="utf-8"))
+            if code not in shared.get("languages", {}):
+                continue
+            cues = shared["languages"][code]["cues"]
+            use_per = False
+        elif per.exists():
             cues = json.loads(per.read_text(encoding="utf-8"))["cues"]
+            use_per = True
         else:
             shared = json.loads((proj.dir / "timeline.json").read_text(encoding="utf-8"))
             if code not in shared.get("languages", {}):
                 continue
             cues = shared["languages"][code]["cues"]
+            use_per = False
         ls = proj.lang(code)
         texts = ls.texts()
         cue_path = proj.cfg.get("languages", {}).get(code, {}).get("sentence_cues")
@@ -58,7 +67,9 @@ def build(proj: Project, langs: list[str] | None = None, width: int = 42) -> dic
             txt = c.get("text", texts.get(c["id"], c["id"]))
             caption = " ".join(txt.splitlines()) if cue_path else wrap(txt, width)
             lines += [str(i), f"{ts(c['start'])} --> {ts(c['end'])}", caption, ""]
-        p = ls.segments_dir / f"{proj.name}_{code}.srt"
+        target_dir = out_dir or ls.segments_dir
+        target_dir.mkdir(parents=True, exist_ok=True)
+        p = target_dir / f"{proj.name}_{code}.srt"
         p.write_text("\n".join(lines), encoding="utf-8")
         out[code] = str(p)
         print(f"[subs {code}] {len(cues)} 条 -> {p}")

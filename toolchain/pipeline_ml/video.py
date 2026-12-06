@@ -78,7 +78,7 @@ def run(proj: Project, langs: list[str] | None = None) -> dict:
     res = {}
 
     per_lang = {c: proj.dir / f"timeline_{c}.json" for c in langs}
-    if all(p.exists() for p in per_lang.values()):
+    if proj.timeline_policy == "natural" and all(p.exists() for p in per_lang.values()):
         for code in langs:
             tl = json.loads(per_lang[code].read_text(encoding="utf-8"))
             silent = _montage(proj, tl["scenes"], float(tl.get("gap", 0)), code)

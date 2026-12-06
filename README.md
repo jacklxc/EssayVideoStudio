@@ -55,9 +55,19 @@ cp .env.example .env
 
 # 6. Run TTS, ASR QC + denoising, subtitles, thumbnails, rendering, verify, and export
 ./toolchain/videoctl resume my-essay
+
+# 7. Customize 1280x720 per-language thumbnails (optional)
+./toolchain/videoctl thumb my-essay --lang en --bg final/s03/01.jpg --size 72
+
+# 8. Export standalone YouTube audio tracks or aligned multi-language YouTube tracks
+./toolchain/videoctl tracks my-essay --mode natural   # standalone .mp3 / .m4a per language
+./toolchain/videoctl tracks my-essay --mode shared    # scene-aligned video + tracks + multitrack MP4
+
+# 9. Generate YouTube publishing metadata (Title, Description with chapters & credits, Keywords/Tags)
+./toolchain/videoctl publish my-essay                 # writes deliverables/publish.md & publish.json
 ```
 
-Deliverables are exported to `projects/<id>/deliverables/` (`.mp4`, `_thumb.jpg`, `.srt`, `credits.md`, `credits.json`, `publish.md`).
+Deliverables are exported to `projects/<id>/deliverables/` (`.mp4`, `_thumb.jpg`, `.srt`, `credits.md`, `credits.json`, `publish.md`, `publish.json`, plus `audio_tracks/` and `youtube_multitrack/` when using `tracks`).
 
 ## Using With an AI Coding Agent
 

@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 from pipeline import config as visual_config, fetch, pick, review
 from pipeline_ml import align, assemble, config, subtitle, thumb, tts, video
 
-from . import archive, project, speech, visuals
+from . import archive, project, speech, visuals, youtube
 
 STEPS = ("configure", "fetch", "review", "tts", "speech", "timeline", "subtitles", "thumb", "video", "verify", "export")
 DEFAULT = ("review", "tts", "speech", "timeline", "subtitles", "thumb", "video", "verify", "export")
@@ -104,14 +104,7 @@ def export(root, p):
     for source in (root / "visuals").glob("credits.*"):
         shutil.copy2(source, out / source.name)
     if not (out / "publish.md").exists():
-        storyboard = root / "plan/storyboard.json"
-        rows = ["# 发布文案草稿"]
-        if storyboard.is_file():
-            plan = project.read_json(storyboard)
-            for lang, title in plan["titles"].items():
-                first = next((s["text"][lang] for s in plan["scenes"][1:] if s["text"].get(lang)), "")
-                rows.extend(["", f"## {lang}", "", title, "", first])
-        project.write(out / "publish.md", "\n".join(rows) + "\n")
+        youtube.build_publish(root, p)
     print(f"DELIVERABLES {out}")
 
 
@@ -190,7 +183,7 @@ def main():
     new.add_argument("--id")
     new.add_argument("--lang", choices=project.LANGS, default="zh")
     new.add_argument("--translation", action="append", default=[], metavar="LANG=FILE")
-    for command in ("status", "configure", "plan", "pick", "image", "archive"):
+    for command in ("status", "configure", "plan", "pick", "image", "thumb", "tracks", "publish", "archive"):
         sub.add_parser(command).add_argument("id")
     sub.add_parser("library", help="列出 assets/library 中可用的本地复用素材")
     sub.add_parser("run", aliases=["resume"]).add_argument("id")
@@ -201,6 +194,22 @@ def main():
     image.add_argument("file", help="本地图片路径或 assets/library/<id>")
     for field in ("title", "creator", "license", "source"):
         image.add_argument("--" + field, default="")
+    th = sub.choices["thumb"]
+    th.add_argument("--lang", nargs="+", choices=project.LANGS, default=None)
+    th.add_argument("--bg", default="", help="封面背景图（相对 visuals/，如 final/s05/01.jpg）")
+    th.add_argument("--title", default="")
+    th.add_argument("--kicker", default="")
+    th.add_argument("--footer", default="")
+    th.add_argument("--size", type=int, default=None, help="主标题字号")
+    th.add_argument("--font", default="")
+    th.add_argument("--no-export", action="store_true")
+    tr = sub.choices["tracks"]
+    tr.add_argument("--mode", choices=("natural", "shared", "both"), default="natural")
+    tr.add_argument("--lang", nargs="+", choices=project.LANGS, default=None)
+    tr.add_argument("--speedup", type=float, default=1.0)
+    pub = sub.choices["publish"]
+    pub.add_argument("--llm", action="store_true", help="调用配置的 LLM 生成描述与关键词")
+    pub.add_argument("--force", action="store_true")
     runner = sub.choices["run"]
     runner.add_argument("--steps", nargs="+", choices=STEPS)
     runner.add_argument("--scene", action="append")
@@ -266,6 +275,29 @@ def main():
                     spec = project.input_path(spec)
                 visuals.import_image(root, args.scene, spec, args.title,
                                      args.creator, args.license, args.source)
+            elif args.command == "thumb":
+                p = media(root)
+                missing = missing_visuals(p)
+                if missing:
+                    raise ValueError("等待选图：" + ", ".join(missing))
+                youtube.render_thumbnails(
+                    root, p, args.lang,
+                    background=args.bg, title=args.title, kicker=args.kicker,
+                    footer=args.footer, title_size=args.size, font=args.font,
+                    export_to_deliverables=not args.no_export,
+                )
+            elif args.command == "tracks":
+                p = media(root)
+                if args.mode in ("shared", "both"):
+                    missing = missing_visuals(p)
+                    if missing:
+                        raise ValueError("等待选图：" + ", ".join(missing))
+                result = youtube.export_tracks(root, p, mode=args.mode, langs=args.lang, speedup=args.speedup)
+                print(json.dumps(result, ensure_ascii=False, indent=2))
+            elif args.command == "publish":
+                p = media(root)
+                result = youtube.build_publish(root, p, use_llm=args.llm, force=args.force)
+                print(json.dumps(result, ensure_ascii=False, indent=2))
             elif args.command in ("run", "resume"):
                 try:
                     run(root, args)
