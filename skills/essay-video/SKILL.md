@@ -1,0 +1,56 @@
+---
+name: essay-video
+description: Turn a manuscript or existing narration into a single- or multi-language essay video using EssayVideoStudio.
+version: 3.0.0
+license: MIT
+---
+
+# Essay Video Pipeline (Agent- & LLM-Agnostic)
+
+Use this skill for turning UTF-8 Markdown/text essays into narrated static-frame videos in one or more languages (`zh`, `en`, `ja`). Works with any AI Coding Agent or standalone CLI.
+
+## Entry Point & Layout
+
+- CLI entry: `./toolchain/videoctl`
+- Active projects: `projects/<id>/`
+- Private local voices & image library: `assets/voices/` and `assets/library/` (gitignored)
+- Global defaults: `settings.yaml` (copied from `settings.example.yaml`)
+
+## Standard Workflow
+
+1. **Import manuscript**:
+   ```bash
+   ./toolchain/videoctl start path/to/essay.md --id YYYYMMDD-slug [--lang zh] [--translation en=en.md] [--translation ja=ja.md]
+   ```
+2. **Plan & compile**:
+   - **With an interactive Coding Agent (recommended)**: Read `projects/<id>/plan/storyboard.json`, add missing translations (if needed), write concrete 2–3 word English `queries` and visual `note` per scene, then run `./toolchain/videoctl configure <id>`.
+   - **With an external OpenAI-compatible LLM**: Run `./toolchain/videoctl plan <id> --languages zh en ja` (uses `llm:` in `settings.yaml` or `.env`).
+3. **Source & select visuals**:
+   - Edit `projects/<id>/plan/visuals.yaml` to set `sources: {openverse_stock: true, openverse: false, wikimedia: false}` (`pipeline/config.py` defaults `openverse` and `wikimedia` to `true`, so disable them explicitly if you only want StockSnap/Rawpixel CC0 stock).
+   - Run `./toolchain/videoctl run <id> --steps fetch review`.
+   - Inspect top candidates visually (never pick by contact-sheet text alone, and reject watermarked stock previews) or deliver `visuals/candidates/index.html` to the user.
+   - Commit picks with `./toolchain/videoctl pick <id> s01=ov_xxxx.jpg 's03=ov_a.jpg,ov_b.jpg'` or import from local library / custom generated images with `./toolchain/videoctl image <id> <scene> <file_or_asset_id>`.
+4. **Narrate, QC, render & export**:
+   ```bash
+   ./toolchain/videoctl resume <id>
+   ```
+   Or run individual steps: `--steps tts`, `--steps speech`, `--steps timeline subtitles thumb video verify export`.
+
+## Engineering Rules & Hard-Won Lessons
+
+- **Static frames by default**: Essay videos default to `1280×720` static frames (`-loop 1 -t dur`) to avoid subpixel Ken Burns jitter and 1080p->4K upscaling blur. Split long scenes (>20s) across 2–3 images (`01.jpg`, `02.jpg`, `03.jpg`).
+- **Natural timelines per language**: Keep `timeline: natural` when publishing separate language videos; `scene_slot` forces fast languages to stall in long silences waiting for slower translations.
+- **Visual layer selection**:
+  - Concrete objects/places -> `openverse_stock` / `pexels` / `pixabay` (2–3 word queries; Openverse ANDs all words).
+  - Historical/archival -> `nasa`, `loc`, `met`, `wikimedia` (`intitle:` terms).
+  - Numbers/comparisons -> `python3 -m pipeline charts -p projects/<id>/plan/visuals.yaml` (`matplotlib`, only numbers present in the manuscript).
+  - Abstract concepts -> AI image generation (`python3 -m pipeline t2i -p projects/<id>/plan/visuals.yaml` or agent image tool) with concrete visual metaphors, explicit clothing descriptions, and negative prompts (`nude, bare skin, text, watermark, logo, deformed hands`).
+- **TTS & Audio Quality**:
+  - Preprocess reference voice clips before cloning: remove leading/trailing room-noise silence, high-pass `< 90 Hz` rumble, apply light FFT denoise (`afftdn`), and normalize loudness to ~`-18 LUFS`. Dirty reference prefixes cause cloned low-frequency wind noise in every pause.
+  - Replace em-dashes (`—`/`——`) with commas in narration text to avoid TTS hallucinations.
+  - Use `AILab_Qwen3TTSVoiceClone_Advanced` with `do_sample=True`, `repetition_penalty=1.05`, and a duration-proportional `max_new_tokens` cap (prevents 2048-token / 163.8s runaway loops).
+  - Never send `x_vector_only=True` on `AILab_Qwen3TTSVoiceClone` when ICL reference text is available; never send `/interrupt` as routine queue cleanup.
+  - Always pass `initial_prompt` to `faster-whisper` ASR QC (`speech.py`) so rare proper nouns or historical terms aren't mis-scored as homophones.
+  - Protect sentence tails (`speech_end_guard >= 0.25s`, `highpass=f=85`, `afftdn` + guarded silence muting only outside VAD+ASR word boundaries) instead of aggressive `silenceremove` clamping.
+- **Thumbnails**: Always pick per-language CJK/Latin fonts (`thumb.py` auto-detects Linux and macOS system fonts) and visually inspect rendered `_thumb.jpg` covers to catch missing-glyph tofu boxes.
+- **Asset safety**: Never delete generated takes or candidates; move superseded files to `bak/` or `_archive/`.

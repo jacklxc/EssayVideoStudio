@@ -1,0 +1,32 @@
+# Private local assets, projects, secrets, and generated media (never commit)
+assets/
+projects/
+settings.yaml
+.env
+.env.*
+!.env.example
+
+# Python / OS / caches
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.DS_Store
+Thumbs.db
+*.tmp
+*.pending.*
+
+# Media & render outputs if created outside projects/
+*.mp3
+*.wav
+*.m4a
+*.flac
+*.mp4
+*.mov
+*.mkv
+*.jpg
+*.jpeg
+*.png
+*.webp
+*.srt
