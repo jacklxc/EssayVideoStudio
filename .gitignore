@@ -30,3 +30,6 @@ Thumbs.db
 *.png
 *.webp
 *.srt
+
+# Documentation images (README assets) are public by design
+!docs/**
