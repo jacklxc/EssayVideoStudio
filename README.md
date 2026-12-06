@@ -1,10 +1,12 @@
 # EssayVideoStudio
 
+🌐 **English** | [中文](README.zh.md) | [日本語](README.ja.md)
+
 **Turn a Markdown manuscript into narrated essay videos — in 中文, English, and 日本語 — with any AI Coding Agent or pure CLI.**
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue?logo=python&logoColor=white)](https://www.python.org)
 [![FFmpeg](https://img.shields.io/badge/ffmpeg-required-4caf50?logo=ffmpeg&logoColor=white)](https://ffmpeg.org)
-[![Editions zh · en · ja](https://img.shields.io/badge/editions-zh%20%C2%B7%20en%20%C2%B7%20ja-orange)](#multilingual-editions-zh--en--ja)
+![Editions zh · en · ja](https://img.shields.io/badge/editions-zh%20%C2%B7%20en%20%C2%B7%20ja-orange)
 [![Works with any coding agent](https://img.shields.io/badge/agent-agnostic-7c4dff)](#using-with-an-ai-coding-agent)
 [![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 
