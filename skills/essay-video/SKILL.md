@@ -1,7 +1,7 @@
 ---
 name: essay-video
 description: Turn a manuscript or existing narration into a single- or multi-language essay video using EssayVideoStudio.
-version: 4.0.0
+version: 4.1.0
 license: MIT
 ---
 
@@ -32,6 +32,7 @@ Use this skill for turning voice memos, book notes, or UTF-8 Markdown essays int
 3. **Visuals & Video Loops**:
    - **Remotion mode (default)**: Scenes with `bg_mode: "solid"` or `"video_loop"` render programmatically via `remotion/` (`TitleCard`, `QuoteCard`, `TwoColumnCompare`, `BulletList`, `StatChart`, `ImageBackdrop`) with SHA-256 per-scene caching. Run `./toolchain/videoctl loops <id>` (or step `loops`) to resolve `assets/loops/` or generate zero-GPU procedural ambient loops (capped at `<= 5` new loops per episode).
    - **Image scenes (`bg_mode: "image"` or `renderer: still`)**: Edit `projects/<id>/plan/visuals.yaml` to set `sources: {openverse_stock: true, openverse: false, wikimedia: false}`, run `./toolchain/videoctl run <id> --steps fetch review`, inspect `visuals/candidates/index.html`, and commit picks with `pick` or `image`.
+   - **Slot-based loop scenes (`bg_mode: "video_loop"` + `slots`)**: When the ambient loop should occupy only ONE image-slot's time and the rest of the scene is sentence-aligned stills, declare `slots: [{type: "animation"|"image", start, end, queries?, concept?, text?}]` (scene-relative seconds, contiguous, tiling the whole scene) in `plan/storyboard.json`. Slot 0 is the loop; each `image` slot gets one still at `visuals/final/<sid>/slot_NN.jpg`. Source the stills with `python3 toolchain/essay_video/slot_images.py <project_root> [sid ...]` (fetch → vision-score → select), then curate weak slots by eye. `remotion_render.py` builds cross-faded `bgSlots` and falls back to the loop if a still is missing. Full details: `references/slot-images.md`.
 4. **Narrate, Mix, QC, Render & Export**:
    ```bash
    ./toolchain/videoctl resume <id>
@@ -68,6 +69,12 @@ Use this skill for turning voice memos, book notes, or UTF-8 Markdown essays int
   - Historical/archival -> `nasa`, `loc`, `met`, `wikimedia` (`intitle:` terms).
   - Numbers/comparisons -> `python3 -m pipeline charts -p projects/<id>/plan/visuals.yaml` (`matplotlib`, only numbers present in the manuscript).
   - Abstract concepts -> AI image generation (`python3 -m pipeline t2i -p projects/<id>/plan/visuals.yaml` or agent image tool) with concrete visual metaphors, explicit clothing descriptions, and negative prompts (`nude, bare skin, text, watermark, logo, deformed hands`).
+- **Slot loops, crossfade & render cache**:
+  - Size the animation loop ≥ its slot's duration (slow-motion via `setpts=3*PTS` + `minterpolate=fps=30`) or Remotion's `<Loop>` repeats it — visible repetition. Derive the factor from `slot_duration / source_duration`.
+  - Background transitions must fade the OUTGOING image out as the incoming fades in (fade-in → hold → fade-out). Fade-in-only leaves the previous image at full opacity underneath = ghosting / 残影.
+  - The per-scene cache hashes each image's name+mtime+size, so replacing a still auto-invalidates that scene — but render-CODE changes (`remotion/` Cards.tsx etc.) do NOT. After editing `remotion/`, clear `work/render/video/remotion_cache/` to force a re-render.
+- **Multilingual sentence-level alignment**: Align per sentence, not whole-video: keep the master (`zh`) at 1.0×, speed up `en`/`ja` (≤1.15×), and distribute each language's slack into inter-sentence gaps so all three hit the same scene boundaries. Then `videoctl tracks <id> --mode shared` yields equal-length tracks + one multitrack MP4 (master video + per-language audio + aligned SRT).
+- **Vision-scored still selection**: Bias the scoring prompt toward photographic realism — cap maps/diagrams/charts/illustrations/flags/logos/textbook-slide graphics at ≤3 even when thematically related (they read as lesson material). Use concrete, photographable queries (abstract terms recall charts). `max_tokens` ≥ 800 (reasoning models burn small budgets → empty answers). Auto-score can still misjudge abstract slots; curate those by eye (see `references/slot-images.md`).
 - **TTS & Audio Quality**:
   - Preprocess reference voice clips before cloning: remove leading/trailing room-noise silence, high-pass `< 90 Hz` rumble, apply light FFT denoise (`afftdn`), and normalize loudness to ~`-18 LUFS`. Dirty reference prefixes cause cloned low-frequency wind noise in every pause.
   - Replace em-dashes (`—`/`——`) with commas in narration text to avoid TTS hallucinations.
