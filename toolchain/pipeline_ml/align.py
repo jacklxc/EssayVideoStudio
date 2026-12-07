@@ -219,16 +219,23 @@ def build_scene_slot(proj: Project, langs: list[str] | None = None, speedup: flo
             sc, slot_d = item["id"], item["slot"]
             segs = scene_segs[l][sc]
             pad = max(slot_d - scene_dur[l][sc], 0.0)
+            # Sentence-level alignment: spread the scene's slack across the
+            # inter-segment gaps so pauses fall between sentences instead of one
+            # dead block at the scene tail (user rule: 把空白放进句子里).
+            # Single-segment scenes keep the pad trailing — no internal gap exists.
+            n_gaps = len(segs) - 1
+            extra = pad / n_gaps if n_gaps > 0 else 0.0
             for j, sid in enumerate(segs):
                 w, d, _ = _seg_wave(proj, l, sid, wavd, sr, speed=lang_speed[l])
                 parts.append(w)
                 cues.append({"start": round(cur, 3), "end": round(cur + d, 3), "id": sid})
                 cur += d
-                if j < len(segs) - 1:
-                    parts.append(_sil(wavd, inner, sr, f"in{i}_{j}"))
-                    cur += inner
+                if j < n_gaps:
+                    g = inner + extra
+                    parts.append(_sil(wavd, g, sr, f"in{i}_{j}"))
+                    cur += g
                 else:
-                    sil_d = pad + (gap if i < len(timeline) - 1 else 0.0)
+                    sil_d = (pad if n_gaps == 0 else 0.0) + (gap if i < len(timeline) - 1 else 0.0)
                     if sil_d > 0.02:
                         parts.append(_sil(wavd, sil_d, sr, f"out{i}"))
                         cur += sil_d
