@@ -24,6 +24,13 @@ export const CueSchema = z.object({
   text: z.string(),
 });
 
+export const BgSlotSchema = z.object({
+  kind: z.enum(["loop", "image"]),
+  src: z.string(),
+  startFrame: z.number(),
+  durFrames: z.number(),
+});
+
 export const CardPayloadSchema = z.object({
   kicker: z.string().default(""),
   headline: z.string().default(""),
@@ -49,6 +56,8 @@ export const ScenePropsSchema = z.object({
   card: CardPayloadSchema,
   bgMode: BgModeSchema.default("solid"),
   bgSrc: z.string().default(""),
+  bgSrcs: z.array(z.string()).optional(),
+  bgSlots: z.array(BgSlotSchema).optional(),
   motion: z.boolean().default(false),
   cues: z.array(CueSchema).default([]),
 });

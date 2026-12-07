@@ -176,6 +176,8 @@ def build_language_props(
 
         bg_mode = sc_spec.bg_mode if sc_spec else ("image" if imgs else "solid")
         bg_src = ""
+        bg_srcs: list[str] = []
+        bg_slots: list[dict[str, Any]] = []
         bg_assets_for_hash: list[str] = []
 
         if bg_mode == "video_loop":
@@ -193,16 +195,55 @@ def build_language_props(
                 shutil.copy2(resolved, dst)
                 bg_src = rel.as_posix()
                 bg_assets_for_hash.append(f"{resolved.name}:{resolved.stat().st_size}")
+                # Slot-based rendering: animation slot + sentence-aligned image slots.
+                slots_cfg = getattr(sc_spec, "slots", None) if sc_spec else None
+                if slots_cfg:
+                    bg_assets_for_hash.append("slots:" + json.dumps(
+                        [[s.get("type"), s.get("start"), s.get("end")] for s in slots_cfg]))
+                    img_idx = 0
+                    n_slots = len(slots_cfg)
+                    for si, sl in enumerate(slots_cfg):
+                        sl_type = sl.get("type", "image")
+                        st = float(sl.get("start", 0.0))
+                        en = float(sl.get("end", st))
+                        sf = max(0, int(round(st * fps)))
+                        df = max(1, int(round((en - st) * fps)))
+                        if si == n_slots - 1:
+                            df = max(1, duration_frames - sf)
+                        if sl_type == "animation":
+                            bg_slots.append({"kind": "loop", "src": bg_src,
+                                             "startFrame": sf, "durFrames": df})
+                            continue
+                        img_idx += 1
+                        img_name = f"slot_{img_idx:02d}.jpg"
+                        img_path = proj.images_dir / "final" / sid / img_name
+                        if img_path.is_file():
+                            rel_img = Path("images") / f"{sid}_{img_name}"
+                            dst_img = staging_dir / rel_img
+                            dst_img.parent.mkdir(parents=True, exist_ok=True)
+                            shutil.copy2(img_path, dst_img)
+                            bg_slots.append({"kind": "image", "src": rel_img.as_posix(),
+                                             "startFrame": sf, "durFrames": df})
+                            bg_assets_for_hash.append(
+                                f"{img_name}:{int(img_path.stat().st_mtime)}:{img_path.stat().st_size}")
+                        else:
+                            bg_slots.append({"kind": "loop", "src": bg_src,
+                                             "startFrame": sf, "durFrames": df})
+                            bg_assets_for_hash.append(f"MISSING_SLOT:{sid}:{img_idx}")
+                    if not any(s["kind"] == "image" for s in bg_slots):
+                        bg_slots = []
             else:
                 bg_mode = "solid"
         elif bg_mode == "image" and imgs:
-            img = imgs[0]
-            rel = Path("images") / f"{sid}_{img.name}"
-            dst = staging_dir / rel
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(img, dst)
-            bg_src = rel.as_posix()
-            bg_assets_for_hash.append(f"{img.name}:{int(img.stat().st_mtime)}:{img.stat().st_size}")
+            for img in imgs:
+                rel = Path("images") / f"{sid}_{img.name}"
+                dst = staging_dir / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(img, dst)
+                bg_srcs.append(rel.as_posix())
+                bg_assets_for_hash.append(f"{img.name}:{int(img.stat().st_mtime)}:{img.stat().st_size}")
+            if bg_srcs:
+                bg_src = bg_srcs[0]
         elif bg_mode == "image" and not imgs:
             bg_mode = "solid"
 
@@ -230,6 +271,8 @@ def build_language_props(
             "card": card_payload,
             "bgMode": bg_mode,
             "bgSrc": bg_src,
+            "bgSrcs": bg_srcs,
+            "bgSlots": bg_slots,
             "motion": bool(v.get("motion", False)),
             "cues": cues,
             "_hash": chash,

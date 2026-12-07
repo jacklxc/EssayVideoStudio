@@ -57,61 +57,150 @@ export const BackdropLayer: React.FC<{
   // Subtle ambient gradient base (used for solid and as scrim fallback)
   const ambientGradient = `radial-gradient(circle at 20% 20%, ${theme.surface} 0%, ${theme.background} 72%)`;
 
-  if (scene.bgMode === "video_loop" && src) {
+  if (scene.bgMode === "video_loop") {
     const isProminent = scene.cardType === "ImageBackdrop";
-    return (
-      <AbsoluteFill style={{ backgroundColor: theme.background }}>
-        <Loop durationInFrames={durationInFrames}>
-          <OffthreadVideo
-            src={src}
-            muted
-            style={{
-              width: "100%",
-              height: "100%",
-              objectFit: "cover",
-              opacity: isProminent ? 0.88 : 0.85,
-            }}
-          />
-        </Loop>
-        <AbsoluteFill
-          style={{
-            background: isProminent
-              ? "linear-gradient(180deg, rgba(11,14,20,0.16) 0%, rgba(11,14,20,0.68) 100%)"
-              : "linear-gradient(180deg, rgba(11,14,20,0.28) 0%, rgba(11,14,20,0.48) 100%)",
-          }}
-        />
-      </AbsoluteFill>
+    const slots = scene.bgSlots ?? [];
+    const overlay = (
+      <AbsoluteFill
+        style={{
+          background: isProminent
+            ? "linear-gradient(180deg, rgba(11,14,20,0.16) 0%, rgba(11,14,20,0.68) 100%)"
+            : "linear-gradient(180deg, rgba(11,14,20,0.28) 0%, rgba(11,14,20,0.48) 100%)",
+        }}
+      />
     );
+    if (slots.length > 0) {
+      // Slot-based: animation slot + image slots, sentence-aligned, crossfade on top.
+      return (
+        <AbsoluteFill style={{ backgroundColor: theme.background }}>
+          {slots.map((slot, i) => {
+            const s = resolveAsset(slot.src);
+            if (!s) return null;
+            const start = slot.startFrame;
+            const dur = Math.max(1, slot.durFrames);
+            const xf = Math.min(fps, Math.max(6, Math.round(dur * 0.3)));
+            const opacity =
+              i === 0
+                ? 1
+                : interpolate(frame, [start, start + xf], [0, 1], {
+                    extrapolateLeft: "clamp",
+                    extrapolateRight: "clamp",
+                  });
+            const scale = interpolate(frame, [start, start + dur], [1.0, 1.06], {
+              extrapolateLeft: "clamp",
+              extrapolateRight: "clamp",
+            });
+            return (
+              <AbsoluteFill key={i} style={{ opacity }}>
+                {slot.kind === "loop" ? (
+                  <Loop durationInFrames={dur}>
+                    <OffthreadVideo
+                      src={s}
+                      muted
+                      style={{
+                        width: "100%",
+                        height: "100%",
+                        objectFit: "cover",
+                        opacity: isProminent ? 0.88 : 0.85,
+                      }}
+                    />
+                  </Loop>
+                ) : (
+                  <Img
+                    src={s}
+                    style={{
+                      width: "100%",
+                      height: "100%",
+                      objectFit: "cover",
+                      transform: `scale(${scale})`,
+                      opacity: isProminent ? 0.88 : 0.85,
+                    }}
+                  />
+                )}
+              </AbsoluteFill>
+            );
+          })}
+          {overlay}
+        </AbsoluteFill>
+      );
+    }
+    if (src) {
+      // Fallback: no slots — legacy full-scene loop.
+      return (
+        <AbsoluteFill style={{ backgroundColor: theme.background }}>
+          <Loop durationInFrames={durationInFrames}>
+            <OffthreadVideo
+              src={src}
+              muted
+              style={{
+                width: "100%",
+                height: "100%",
+                objectFit: "cover",
+                opacity: isProminent ? 0.88 : 0.85,
+              }}
+            />
+          </Loop>
+          {overlay}
+        </AbsoluteFill>
+      );
+    }
+    // no slots and no src — fall through to ambient gradient
   }
 
-  if (scene.bgMode === "image" && src) {
-    const scale = scene.motion
-      ? interpolate(frame, [0, Math.max(1, durationInFrames - 1)], [1.0, 1.06], {
-          extrapolateRight: "clamp",
-        })
-      : 1.0;
-    const isCardImage = scene.cardType === "ImageBackdrop";
-    return (
-      <AbsoluteFill style={{ backgroundColor: theme.background }}>
-        <Img
-          src={src}
-          style={{
-            width: "100%",
-            height: "100%",
-            objectFit: "cover",
-            opacity: isCardImage ? 0.88 : 0.85,
-            transform: `scale(${scale})`,
-          }}
-        />
-        <AbsoluteFill
-          style={{
-            background: isCardImage
-              ? "linear-gradient(180deg, rgba(11,14,20,0.18) 0%, rgba(11,14,20,0.72) 100%)"
-              : "linear-gradient(180deg, rgba(11,14,20,0.28) 0%, rgba(11,14,20,0.48) 100%)",
-          }}
-        />
-      </AbsoluteFill>
-    );
+  if (scene.bgMode === "image") {
+    const rawSrcs = scene.bgSrcs && scene.bgSrcs.length
+      ? scene.bgSrcs
+      : scene.bgSrc
+        ? [scene.bgSrc]
+        : [];
+    const srcs = rawSrcs.map(resolveAsset).filter(Boolean);
+    if (srcs.length > 0) {
+      const N = srcs.length;
+      const seg = durationInFrames / N;
+      const xf = Math.min(fps, seg * 0.5);
+      const isCardImage = scene.cardType === "ImageBackdrop";
+      const baseOpacity = isCardImage ? 0.88 : 0.85;
+      const scale = scene.motion
+        ? interpolate(frame, [0, Math.max(1, durationInFrames - 1)], [1.0, 1.06], {
+            extrapolateRight: "clamp",
+          })
+        : 1.0;
+      return (
+        <AbsoluteFill style={{ backgroundColor: theme.background }}>
+          {srcs.map((s, i) => {
+            const fade =
+              i === 0
+                ? 1
+                : interpolate(
+                    frame,
+                    [i * seg - xf / 2, i * seg + xf / 2],
+                    [0, 1],
+                    { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
+                  );
+            return (
+              <AbsoluteFill key={i} style={{ opacity: fade * baseOpacity }}>
+                <Img
+                  src={s}
+                  style={{
+                    width: "100%",
+                    height: "100%",
+                    objectFit: "cover",
+                    transform: `scale(${scale})`,
+                  }}
+                />
+              </AbsoluteFill>
+            );
+          })}
+          <AbsoluteFill
+            style={{
+              background: isCardImage
+                ? "linear-gradient(180deg, rgba(11,14,20,0.28) 0%, rgba(11,14,20,0.10) 45%, rgba(11,14,20,0.48) 100%)"
+                : "linear-gradient(180deg, rgba(11,14,20,0.30) 0%, rgba(11,14,20,0.38) 55%, rgba(11,14,20,0.62) 100%)",
+            }}
+          />
+        </AbsoluteFill>
+      );
+    }
   }
 
   return (
