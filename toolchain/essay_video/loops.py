@@ -348,6 +348,7 @@ def generate_episode_loops(
     min_free_vram_mib: int = 19000,
     max_new_loops: int = schema.DEFAULT_MAX_NEW_LOOPS,
     register_reusable: bool = True,
+    use_keyframe_ref: bool = False,
 ) -> dict:
     root = Path(root)
     storyboard_path = root / "plan" / "storyboard.json"
@@ -406,9 +407,13 @@ def generate_episode_loops(
             generated.append(sc_id)
             continue
 
-        # MiniMax H3 ComfyUI path (I2V if a keyframe still exists in visuals/final/<scene>/, else T2V)
-        final_imgs = sorted((root / "visuals" / "final" / sc_id).glob("*.jpg")) if (root / "visuals" / "final" / sc_id).is_dir() else []
-        first_frame = final_imgs[0] if final_imgs else None
+        # MiniMax H3 ComfyUI path. Default is pure T2V from loop_prompt only; the low-quality
+        # retrieved stills in visuals/final/<scene>/ are NOT used as I2V references unless
+        # use_keyframe_ref is explicitly enabled (they biased s01 toward barbed wire / sky / figures).
+        first_frame = None
+        if use_keyframe_ref:
+            final_imgs = sorted((root / "visuals" / "final" / sc_id).glob("*.jpg")) if (root / "visuals" / "final" / sc_id).is_dir() else []
+            first_frame = final_imgs[0] if final_imgs else None
         prompt_text = loop_prompt or f"Minimalist dark cinematic atmospheric background for {loop_tag or 'essay'}, slow subtle camera push-in, muted lighting, no text."
         generate_minimax_loop(
             dst,
