@@ -69,7 +69,7 @@ export const BackdropLayer: React.FC<{
               width: "100%",
               height: "100%",
               objectFit: "cover",
-              opacity: isProminent ? 0.88 : 0.28,
+              opacity: isProminent ? 0.88 : 0.85,
             }}
           />
         </Loop>
@@ -77,7 +77,7 @@ export const BackdropLayer: React.FC<{
           style={{
             background: isProminent
               ? "linear-gradient(180deg, rgba(11,14,20,0.16) 0%, rgba(11,14,20,0.68) 100%)"
-              : "linear-gradient(180deg, rgba(11,14,20,0.52) 0%, rgba(11,14,20,0.74) 100%)",
+              : "linear-gradient(180deg, rgba(11,14,20,0.28) 0%, rgba(11,14,20,0.48) 100%)",
           }}
         />
       </AbsoluteFill>
@@ -99,7 +99,7 @@ export const BackdropLayer: React.FC<{
             width: "100%",
             height: "100%",
             objectFit: "cover",
-            opacity: isCardImage ? 0.88 : 0.24,
+            opacity: isCardImage ? 0.88 : 0.85,
             transform: `scale(${scale})`,
           }}
         />
@@ -107,7 +107,7 @@ export const BackdropLayer: React.FC<{
           style={{
             background: isCardImage
               ? "linear-gradient(180deg, rgba(11,14,20,0.18) 0%, rgba(11,14,20,0.72) 100%)"
-              : "linear-gradient(180deg, rgba(11,14,20,0.62) 0%, rgba(11,14,20,0.82) 100%)",
+              : "linear-gradient(180deg, rgba(11,14,20,0.28) 0%, rgba(11,14,20,0.48) 100%)",
           }}
         />
       </AbsoluteFill>
