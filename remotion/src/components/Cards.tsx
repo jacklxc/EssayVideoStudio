@@ -61,7 +61,7 @@ export const BackdropLayer: React.FC<{
     const isProminent = scene.cardType === "ImageBackdrop";
     return (
       <AbsoluteFill style={{ backgroundColor: theme.background }}>
-        <Loop durationInFrames={Math.max(fps * 5, 150)}>
+        <Loop durationInFrames={durationInFrames}>
           <OffthreadVideo
             src={src}
             muted
