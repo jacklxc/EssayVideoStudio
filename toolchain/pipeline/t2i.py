@@ -12,7 +12,9 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import subprocess
 import time
 import urllib.error
 import urllib.request
@@ -99,8 +101,52 @@ def _to_16x9(src: Path, dst: Path, w: int, h: int):
                         str(dst)], check=True)
 
 
+def check_gpu_free_vram_mib() -> int | None:
+    try:
+        out = subprocess.check_output(
+            ["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+            text=True,
+            timeout=5,
+        )
+        return int(out.strip().splitlines()[0].strip())
+    except Exception:
+        return None
+
+
+def _free_comfy_vram(comfy_url: str, min_free_mib: int = 10000, wait_s: float = 12.0) -> None:
+    try:
+        req = urllib.request.Request(
+            comfy_url.rstrip("/") + "/free",
+            data=json.dumps({"unload_models": True, "free_memory": True}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10) as r:
+            r.read()
+        deadline = time.time() + wait_s
+        while time.time() < deadline:
+            time.sleep(1.0)
+            free_mib = check_gpu_free_vram_mib()
+            if free_mib is None or free_mib >= min_free_mib:
+                break
+    except Exception:
+        pass
+
+
 def generate(proj: Project, prompt: str, out: Path, *, steps: int = 25, w: int | None = None,
-             h: int | None = None, seed: int | None = None, negative: str = "", draft: bool = False):
+             h: int | None = None, seed: int | None = None, negative: str = "", draft: bool = False,
+             min_free_vram_mib: int = 10000):
+    free_mib = check_gpu_free_vram_mib()
+    if free_mib is not None and free_mib < min_free_vram_mib:
+        _free_comfy_vram(
+            str(proj.get("t2i", {}).get("comfy_url", "http://127.0.0.1:8188")),
+            min_free_mib=min_free_vram_mib,
+        )
+        free_mib = check_gpu_free_vram_mib()
+    if free_mib is not None and free_mib < min_free_vram_mib:
+        raise RuntimeError(
+            f"空闲显存不足 ({free_mib} MiB < {min_free_vram_mib} MiB)，请先停止本地 LLM 服务（如 ~/start-qwen4.sh stop）再跑 Qwen-Image-2.1"
+        )
     v = proj.get("video", {})
     tw = int(proj.get("images", {}).get("target_width", 2560))
     th = int(proj.get("images", {}).get("target_height", 1440))
@@ -158,11 +204,18 @@ def run(proj: Project, only: list[str] | None = None, draft: bool = False,
             jobs.append((sc.id, i, p))
 
     print(f"共 {len(jobs)} 个生成任务")
+    generated: list[tuple[str, Path, str]] = []
     for sc_id, idx, p in jobs:
         dst = proj.final_dir / sc_id / f"{idx:02d}.jpg"
         if dst.exists() and not force:
             print(f"[{sc_id}/{idx}] 已存在，跳过（--force 重生成）")
             continue
+        if dst.exists() and force:
+            bak_dir = dst.parent / "bak"
+            bak_dir.mkdir(exist_ok=True)
+            shutil.move(str(dst), str(bak_dir / f"{dst.stem}_{int(time.time())}{dst.suffix}"))
         print(f"[{sc_id}/{idx}] {p[:70]}...")
-        generate(proj, f"{p}\n{suffix}" if suffix else p, dst, steps=steps,
-                 draft=draft, negative=_default_negative(proj))
+        full_prompt = f"{p}\n{suffix}" if suffix else p
+        generate(proj, full_prompt, dst, steps=steps, draft=draft, negative=_default_negative(proj))
+        generated.append((sc_id, dst, p))
+    return generated

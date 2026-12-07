@@ -1,16 +1,36 @@
 # Copy to `settings.yaml` (gitignored) and adjust for your machine.
-# Local assets under `assets/voices/` and `assets/library/` are also gitignored.
+# Local assets under `assets/voices/`, `assets/library/`, `assets/loops/`, and `assets/audio/` are also gitignored.
 
 # Optional archive directory (e.g. external HDD or NAS folder)
 archive: ./archives
 # archive_mount: /mnt/external
 
-# Optional OpenAI-compatible LLM used by `videoctl plan`.
+# Optional OpenAI-compatible LLM used by `videoctl plan` and `videoctl memo`.
 # Skip `videoctl plan` if your AI Coding Agent writes `plan/storyboard.json` directly.
 llm:
   base_url: http://127.0.0.1:8080/v1
   model: ""
   api_key_env: LLM_API_KEY
+
+# Default visual renderer: "remotion" (programmatic motion-graphic cards + loop backdrops)
+# or "still" (classic static JPG frames).
+renderer: remotion
+
+# Optional ambient BGM + sidechain audio ducking + YouTube -14 LUFS loudness normalization
+audio_mix:
+  enabled: true
+  bgm: ""                    # Optional path (e.g. assets/audio/ambient.wav); empty auto-generates a minimal pad when enabled
+  bgm_db: -28.0
+  ducking: true
+  transition_sfx: ""
+  transition_db: -22.0
+  target_lufs: -14.0
+
+# 4090 / local video-loop guardrails
+loops:
+  max_new_per_episode: 5
+  procedural_fallback: true  # Safe zero-GPU ambient loop fallback when ComfyUI is idle/busy
+  min_free_vram_mib: 12000
 
 tts:
   url: http://127.0.0.1:8188

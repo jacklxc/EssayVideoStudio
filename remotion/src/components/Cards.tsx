@@ -1,0 +1,575 @@
+import React from "react";
+import {
+  AbsoluteFill,
+  Img,
+  Loop,
+  OffthreadVideo,
+  interpolate,
+  spring,
+  staticFile,
+  useCurrentFrame,
+  useVideoConfig,
+} from "remotion";
+import type { SceneProps, ThemeProps } from "../types";
+import { FONT_STACKS, safeContainerStyle } from "../theme";
+
+function resolveAsset(src: string): string {
+  if (!src) return "";
+  if (src.startsWith("http://") || src.startsWith("https://") || src.startsWith("data:")) {
+    return src;
+  }
+  return staticFile(src.replace(/^\/+/, ""));
+}
+
+function renderHighlightedText(
+  text: string,
+  terms: string[] = [],
+  accent: string,
+): React.ReactNode {
+  const safeTerms = Array.isArray(terms) ? terms : [];
+  if (!safeTerms.length || !text) return text;
+  const escaped = safeTerms
+    .filter((t) => typeof t === "string" && t.trim().length > 0)
+    .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (!escaped.length) return text;
+  const re = new RegExp(`(${escaped.join("|")})`, "gi");
+  const parts = text.split(re);
+  return parts.map((part, idx) => {
+    const hit = safeTerms.some((t) => t.toLowerCase() === part.toLowerCase());
+    return hit ? (
+      <span key={idx} style={{ color: accent, fontWeight: 700 }}>
+        {part}
+      </span>
+    ) : (
+      <React.Fragment key={idx}>{part}</React.Fragment>
+    );
+  });
+}
+
+export const BackdropLayer: React.FC<{
+  scene: SceneProps;
+  theme: ThemeProps;
+}> = ({ scene, theme }) => {
+  const frame = useCurrentFrame();
+  const { durationInFrames, fps } = useVideoConfig();
+  const src = resolveAsset(scene.bgSrc);
+
+  // Subtle ambient gradient base (used for solid and as scrim fallback)
+  const ambientGradient = `radial-gradient(circle at 20% 20%, ${theme.surface} 0%, ${theme.background} 72%)`;
+
+  if (scene.bgMode === "video_loop" && src) {
+    const isProminent = scene.cardType === "ImageBackdrop";
+    return (
+      <AbsoluteFill style={{ backgroundColor: theme.background }}>
+        <Loop durationInFrames={Math.max(fps * 5, 150)}>
+          <OffthreadVideo
+            src={src}
+            muted
+            style={{
+              width: "100%",
+              height: "100%",
+              objectFit: "cover",
+              opacity: isProminent ? 0.88 : 0.28,
+            }}
+          />
+        </Loop>
+        <AbsoluteFill
+          style={{
+            background: isProminent
+              ? "linear-gradient(180deg, rgba(11,14,20,0.16) 0%, rgba(11,14,20,0.68) 100%)"
+              : "linear-gradient(180deg, rgba(11,14,20,0.52) 0%, rgba(11,14,20,0.74) 100%)",
+          }}
+        />
+      </AbsoluteFill>
+    );
+  }
+
+  if (scene.bgMode === "image" && src) {
+    const scale = scene.motion
+      ? interpolate(frame, [0, Math.max(1, durationInFrames - 1)], [1.0, 1.06], {
+          extrapolateRight: "clamp",
+        })
+      : 1.0;
+    const isCardImage = scene.cardType === "ImageBackdrop";
+    return (
+      <AbsoluteFill style={{ backgroundColor: theme.background }}>
+        <Img
+          src={src}
+          style={{
+            width: "100%",
+            height: "100%",
+            objectFit: "cover",
+            opacity: isCardImage ? 0.88 : 0.24,
+            transform: `scale(${scale})`,
+          }}
+        />
+        <AbsoluteFill
+          style={{
+            background: isCardImage
+              ? "linear-gradient(180deg, rgba(11,14,20,0.18) 0%, rgba(11,14,20,0.72) 100%)"
+              : "linear-gradient(180deg, rgba(11,14,20,0.62) 0%, rgba(11,14,20,0.82) 100%)",
+          }}
+        />
+      </AbsoluteFill>
+    );
+  }
+
+  return (
+    <AbsoluteFill style={{ background: ambientGradient }}>
+      <div
+        style={{
+          position: "absolute",
+          inset: 0,
+          backgroundImage:
+            "radial-gradient(rgba(255,255,255,0.035) 1px, transparent 1px)",
+          backgroundSize: "36px 36px",
+        }}
+      />
+    </AbsoluteFill>
+  );
+};
+
+export const TitleCard: React.FC<{ scene: SceneProps; theme: ThemeProps }> = ({
+  scene,
+  theme,
+}) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const enter = spring({ frame, fps, config: { damping: 18, stiffness: 120 } });
+  const translateY = interpolate(enter, [0, 1], [18, 0]);
+  const titleText = scene.card.headline || scene.card.quote;
+
+  return (
+    <div
+      style={{
+        opacity: enter,
+        transform: `translateY(${translateY}px)`,
+        display: "flex",
+        flexDirection: "column",
+        gap: 18,
+      }}
+    >
+      {(scene.card.kicker || scene.chapter) && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 12,
+            color: theme.accent,
+            fontSize: 22,
+            fontWeight: 700,
+            letterSpacing: "0.08em",
+            textTransform: "uppercase",
+          }}
+        >
+          <span
+            style={{
+              width: 36,
+              height: 4,
+              backgroundColor: theme.accent,
+              borderRadius: 2,
+              display: "inline-block",
+            }}
+          />
+          <span>{scene.card.kicker || scene.chapter}</span>
+        </div>
+      )}
+      <div
+        style={{
+          color: theme.text,
+          fontSize: 56,
+          lineHeight: 1.24,
+          fontWeight: 800,
+          wordBreak: "break-word",
+        }}
+      >
+        {renderHighlightedText(titleText, scene.card.highlight_terms, theme.accent)}
+      </div>
+      {scene.card.caption && (
+        <div style={{ color: theme.muted, fontSize: 26, lineHeight: 1.45 }}>
+          {scene.card.caption}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export const QuoteCard: React.FC<{ scene: SceneProps; theme: ThemeProps }> = ({
+  scene,
+  theme,
+}) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const enter = spring({ frame, fps, config: { damping: 20, stiffness: 130 } });
+  const quoteText = scene.card.quote || scene.card.headline;
+
+  return (
+    <div
+      style={{
+        opacity: enter,
+        borderLeft: `6px solid ${theme.accent}`,
+        paddingLeft: 32,
+        display: "flex",
+        flexDirection: "column",
+        gap: 18,
+      }}
+    >
+      {(scene.card.kicker || scene.chapter) && (
+        <div style={{ color: theme.accent, fontSize: 20, fontWeight: 700 }}>
+          {scene.card.kicker || scene.chapter}
+        </div>
+      )}
+      <div
+        style={{
+          color: theme.text,
+          fontSize: 44,
+          lineHeight: 1.38,
+          fontWeight: 700,
+          wordBreak: "break-word",
+        }}
+      >
+        {renderHighlightedText(quoteText, scene.card.highlight_terms, theme.accent)}
+      </div>
+      {scene.card.attribution && (
+        <div style={{ color: theme.muted, fontSize: 24 }}>
+          — {scene.card.attribution}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export const TwoColumnCompare: React.FC<{
+  scene: SceneProps;
+  theme: ThemeProps;
+}> = ({ scene, theme }) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const enter = spring({ frame, fps, config: { damping: 20, stiffness: 120 } });
+
+  return (
+    <div style={{ opacity: enter, display: "flex", flexDirection: "column", gap: 20 }}>
+      {scene.card.headline && (
+        <div style={{ color: theme.text, fontSize: 36, fontWeight: 800 }}>
+          {scene.card.headline}
+        </div>
+      )}
+      <div style={{ display: "flex", gap: 24, width: "100%" }}>
+        {[
+          {
+            title: scene.card.left_title,
+            items: scene.card.left_items,
+            accent: theme.muted,
+          },
+          {
+            title: scene.card.right_title,
+            items: scene.card.right_items,
+            accent: theme.accent,
+          },
+        ].map((col, ci) => (
+          <div
+            key={ci}
+            style={{
+              flex: 1,
+              backgroundColor: "rgba(19, 25, 36, 0.86)",
+              border: `1px solid ${ci === 1 ? theme.accent : "rgba(255,255,255,0.12)"}`,
+              borderRadius: 14,
+              padding: "22px 24px",
+              display: "flex",
+              flexDirection: "column",
+              gap: 12,
+            }}
+          >
+            <div style={{ color: col.accent, fontSize: 24, fontWeight: 700 }}>
+              {col.title}
+            </div>
+            {col.items.slice(0, 4).map((item, idx) => (
+              <div
+                key={idx}
+                style={{
+                  color: theme.text,
+                  fontSize: 23,
+                  lineHeight: 1.4,
+                  display: "flex",
+                  gap: 10,
+                }}
+              >
+                <span style={{ color: col.accent }}>•</span>
+                <span>{item}</span>
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+export const BulletList: React.FC<{ scene: SceneProps; theme: ThemeProps }> = ({
+  scene,
+  theme,
+}) => {
+  const frame = useCurrentFrame();
+  const { durationInFrames, fps } = useVideoConfig();
+  const items = (scene.card.bullets ?? []).slice(0, 4);
+  const step = Math.max(12, Math.floor(durationInFrames / Math.max(2, items.length + 1)));
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+      {(scene.card.headline || scene.card.kicker) && (
+        <div style={{ color: theme.text, fontSize: 38, fontWeight: 800 }}>
+          {scene.card.headline || scene.card.kicker}
+        </div>
+      )}
+      <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        {items.map((item, idx) => {
+          const itemReveal = spring({
+            frame: Math.max(0, frame - idx * Math.min(step, 18)),
+            fps,
+            config: { damping: 20, stiffness: 140 },
+          });
+          return (
+            <div
+              key={idx}
+              style={{
+                opacity: itemReveal,
+                transform: `translateX(${interpolate(itemReveal, [0, 1], [-14, 0])}px)`,
+                backgroundColor: "rgba(19, 25, 36, 0.85)",
+                borderLeft: `4px solid ${theme.accent}`,
+                borderRadius: 10,
+                padding: "14px 20px",
+                color: theme.text,
+                fontSize: 27,
+                lineHeight: 1.38,
+              }}
+            >
+              {renderHighlightedText(item, scene.card.highlight_terms, theme.accent)}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
+export const StatChart: React.FC<{ scene: SceneProps; theme: ThemeProps }> = ({
+  scene,
+  theme,
+}) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const bars = (scene.card.chart_bars ?? []).slice(0, 6);
+  const maxVal = Math.max(1, ...bars.map((b) => Math.abs(b.value)));
+  const grow = spring({ frame, fps, config: { damping: 18, stiffness: 90 } });
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+      {(scene.card.chart_title || scene.card.headline) && (
+        <div style={{ color: theme.text, fontSize: 34, fontWeight: 800 }}>
+          {scene.card.chart_title || scene.card.headline}
+        </div>
+      )}
+      <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        {bars.map((bar, idx) => {
+          const pct = Math.min(100, (Math.abs(bar.value) / maxVal) * 100 * grow);
+          return (
+            <div key={idx} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  fontSize: 22,
+                  color: bar.highlight ? theme.accent : theme.text,
+                  fontWeight: bar.highlight ? 700 : 500,
+                }}
+              >
+                <span>{bar.label}</span>
+                <span>
+                  {bar.value}
+                  {bar.unit ? ` ${bar.unit}` : ""}
+                </span>
+              </div>
+              <div
+                style={{
+                  height: 16,
+                  borderRadius: 8,
+                  backgroundColor: "rgba(255,255,255,0.1)",
+                  overflow: "hidden",
+                }}
+              >
+                <div
+                  style={{
+                    width: `${pct}%`,
+                    height: "100%",
+                    borderRadius: 8,
+                    backgroundColor: bar.highlight ? theme.accent : "#5B8DEF",
+                  }}
+                />
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
+export const ImageBackdrop: React.FC<{ scene: SceneProps; theme: ThemeProps }> = ({
+  scene,
+  theme,
+}) => {
+  const caption = scene.card.caption || scene.card.headline || scene.card.quote;
+  if (!caption) return null;
+  return (
+    <div style={{ marginTop: "auto", paddingBottom: 12 }}>
+      <div
+        style={{
+          display: "inline-block",
+          backgroundColor: "rgba(11,14,20,0.72)",
+          borderLeft: `4px solid ${theme.accent}`,
+          padding: "10px 18px",
+          borderRadius: 8,
+          color: theme.text,
+          fontSize: 26,
+          fontWeight: 600,
+        }}
+      >
+        {caption}
+      </div>
+    </div>
+  );
+};
+
+export const SubtitleOverlay: React.FC<{
+  cues: SceneProps["cues"];
+  lang: "zh" | "en" | "ja";
+  theme: ThemeProps;
+  width: number;
+}> = ({ cues, lang, theme, width }) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const safeCues = Array.isArray(cues) ? cues : [];
+  if (!theme.showSubtitles || !safeCues.length) return null;
+  const t = frame / fps;
+  const active = safeCues.find((c) => t >= c.start && t <= c.end + 0.08);
+  if (!active || !active.text) return null;
+
+  return (
+    <div
+      style={{
+        position: "absolute",
+        left: Math.round(width * 0.08),
+        right: Math.round(width * 0.08),
+        bottom: 52,
+        display: "flex",
+        justifyContent: "center",
+        pointerEvents: "none",
+      }}
+    >
+      <div
+        style={{
+          backgroundColor: "rgba(8, 10, 14, 0.82)",
+          color: "#FFFFFF",
+          padding: "8px 18px",
+          borderRadius: 8,
+          fontSize: lang === "en" ? 24 : 26,
+          lineHeight: 1.35,
+          textAlign: "center",
+          fontFamily: FONT_STACKS[lang] ?? FONT_STACKS.en,
+          maxWidth: "100%",
+        }}
+      >
+        {active.text}
+      </div>
+    </div>
+  );
+};
+
+export const ChapterProgressBar: React.FC<{
+  sceneIndex: number;
+  totalScenes: number;
+  chapter: string;
+  theme: ThemeProps;
+  lang: "zh" | "en" | "ja";
+}> = ({ sceneIndex, totalScenes, chapter, theme, lang }) => {
+  const frame = useCurrentFrame();
+  const { durationInFrames } = useVideoConfig();
+  if (!theme.showProgressBar) return null;
+  const intra = Math.min(1, frame / Math.max(1, durationInFrames));
+  const pct = ((sceneIndex + intra) / Math.max(1, totalScenes)) * 100;
+
+  return (
+    <div
+      style={{
+        position: "absolute",
+        left: 0,
+        right: 0,
+        bottom: 0,
+        height: 36,
+        backgroundColor: "rgba(8, 10, 14, 0.9)",
+        display: "flex",
+        flexDirection: "column",
+        justifyContent: "space-between",
+        fontFamily: FONT_STACKS[lang] ?? FONT_STACKS.en,
+      }}
+    >
+      <div
+        style={{
+          padding: "4px 28px",
+          display: "flex",
+          justifyContent: "space-between",
+          fontSize: 15,
+          color: theme.muted,
+        }}
+      >
+        <span>{chapter}</span>
+        <span>
+          {sceneIndex + 1} / {totalScenes}
+        </span>
+      </div>
+      <div style={{ height: 4, width: "100%", backgroundColor: "rgba(255,255,255,0.12)" }}>
+        <div
+          style={{
+            height: "100%",
+            width: `${pct.toFixed(2)}%`,
+            backgroundColor: theme.accent,
+          }}
+        />
+      </div>
+    </div>
+  );
+};
+
+export const SceneRenderer: React.FC<{
+  scene: SceneProps;
+  lang: "zh" | "en" | "ja";
+  theme: ThemeProps;
+  width: number;
+  height: number;
+  sceneIndex: number;
+  totalScenes: number;
+}> = ({ scene, lang, theme, width, height, sceneIndex, totalScenes }) => {
+  let CardComponent: React.FC<{ scene: SceneProps; theme: ThemeProps }> = QuoteCard;
+  if (scene.cardType === "TitleCard") CardComponent = TitleCard;
+  else if (scene.cardType === "TwoColumnCompare") CardComponent = TwoColumnCompare;
+  else if (scene.cardType === "BulletList") CardComponent = BulletList;
+  else if (scene.cardType === "StatChart") CardComponent = StatChart;
+  else if (scene.cardType === "ImageBackdrop") CardComponent = ImageBackdrop;
+
+  return (
+    <AbsoluteFill style={{ backgroundColor: theme.background }}>
+      <BackdropLayer scene={scene} theme={theme} />
+      <div style={safeContainerStyle(lang, width, height)}>
+        <CardComponent scene={scene} theme={theme} />
+      </div>
+      <SubtitleOverlay cues={scene.cues} lang={lang} theme={theme} width={width} />
+      <ChapterProgressBar
+        sceneIndex={sceneIndex}
+        totalScenes={totalScenes}
+        chapter={scene.chapter || scene.id}
+        theme={theme}
+        lang={lang}
+      />
+    </AbsoluteFill>
+  );
+};

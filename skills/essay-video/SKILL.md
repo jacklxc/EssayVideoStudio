@@ -1,23 +1,27 @@
 ---
 name: essay-video
 description: Turn a manuscript or existing narration into a single- or multi-language essay video using EssayVideoStudio.
-version: 3.1.0
+version: 4.0.0
 license: MIT
 ---
 
 # Essay Video Pipeline (Agent- & LLM-Agnostic)
 
-Use this skill for turning UTF-8 Markdown/text essays into narrated static-frame videos in one or more languages (`zh`, `en`, `ja`). Works with any AI Coding Agent or standalone CLI.
+Use this skill for turning voice memos, book notes, or UTF-8 Markdown essays into narrated videos in one or more languages (`zh`, `en`, `ja`) using either programmatic **Remotion** motion-graphic cards (`renderer: remotion`, default) or classic static frames (`renderer: still`). Works with any AI Coding Agent or standalone CLI.
 
 ## Entry Point & Layout
 
 - CLI entry: `./toolchain/videoctl`
 - Active projects: `projects/<id>/`
-- Private local voices & image library: `assets/voices/` and `assets/library/` (gitignored)
+- Private local voices, image library, ambient loops, and BGM: `assets/voices/`, `assets/library/`, `assets/loops/`, `assets/audio/` (gitignored)
 - Global defaults: `settings.yaml` (copied from `settings.example.yaml`)
 
 ## Standard Workflow
 
+0. **Boss Mode input (optional)**: Turn a 5-minute voice memo (`.m4a/.mp3/.wav`) and/or rough book notes into a Fair Use, hook-first essay manuscript:
+   ```bash
+   ./toolchain/videoctl memo --memo path/to/memo.m4a --notes path/to/notes.md --out path/to/essay.md --lang zh [--book-title "..."] [--init-id YYYYMMDD-slug]
+   ```
 1. **Import manuscript**:
    ```bash
    ./toolchain/videoctl start path/to/essay.md --id YYYYMMDD-slug [--lang zh] [--translation en=en.md] [--translation ja=ja.md]
@@ -25,16 +29,17 @@ Use this skill for turning UTF-8 Markdown/text essays into narrated static-frame
 2. **Plan & compile**:
    - **With an interactive Coding Agent (recommended)**: Read `projects/<id>/plan/storyboard.json`, add missing translations (if needed), write concrete 2–3 word English `queries` and visual `note` per scene, then run `./toolchain/videoctl configure <id>`.
    - **With an external OpenAI-compatible LLM**: Run `./toolchain/videoctl plan <id> --languages zh en ja` (uses `llm:` in `settings.yaml` or `.env`).
-3. **Source & select visuals**:
-   - Edit `projects/<id>/plan/visuals.yaml` to set `sources: {openverse_stock: true, openverse: false, wikimedia: false}` (`pipeline/config.py` defaults `openverse` and `wikimedia` to `true`, so disable them explicitly if you only want StockSnap/Rawpixel CC0 stock).
-   - Run `./toolchain/videoctl run <id> --steps fetch review`.
-   - Inspect top candidates visually (never pick by contact-sheet text alone, and reject watermarked stock previews) or deliver `visuals/candidates/index.html` to the user.
-   - Commit picks with `./toolchain/videoctl pick <id> s01=ov_xxxx.jpg 's03=ov_a.jpg,ov_b.jpg'` or import from local library / custom generated images with `./toolchain/videoctl image <id> <scene> <file_or_asset_id>`.
-4. **Narrate, QC, render & export**:
+3. **Visuals & Video Loops**:
+   - **Remotion mode (default)**: Scenes with `bg_mode: "solid"` or `"video_loop"` render programmatically via `remotion/` (`TitleCard`, `QuoteCard`, `TwoColumnCompare`, `BulletList`, `StatChart`, `ImageBackdrop`) with SHA-256 per-scene caching. Run `./toolchain/videoctl loops <id>` (or step `loops`) to resolve `assets/loops/` or generate zero-GPU procedural ambient loops (capped at `<= 5` new loops per episode).
+   - **Image scenes (`bg_mode: "image"` or `renderer: still`)**: Edit `projects/<id>/plan/visuals.yaml` to set `sources: {openverse_stock: true, openverse: false, wikimedia: false}`, run `./toolchain/videoctl run <id> --steps fetch review`, inspect `visuals/candidates/index.html`, and commit picks with `pick` or `image`.
+4. **Narrate, Mix, QC, Render & Export**:
    ```bash
    ./toolchain/videoctl resume <id>
    ```
-   Or run individual steps: `--steps tts`, `--steps speech`, `--steps timeline subtitles thumb video verify export`.
+   Or run individual steps: `--steps loops tts speech timeline mix subtitles thumb video verify export`.
+   - `mix`: Mixes narration with sidechain-ducked ambient BGM (auto-generates a minimal pad if `bgm` is empty) and normalizes to `-14 LUFS`.
+   - `video --renderer remotion --scene s03`: Re-renders only changed/selected scenes via per-scene cache.
+   - `qc <id>`: Runs deterministic pre-mux gates (storyboard contract/anti-overflow, A/V sync `<= 0.15s`, dead silence `<= 2.0s`, `-14 LUFS`, and TTS WER reports).
 5. **YouTube thumbnails & multi-language audio tracks**:
    - Customize and re-export 1280×720 covers without re-rendering video:
      ```bash

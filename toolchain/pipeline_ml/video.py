@@ -19,7 +19,7 @@ EXTS = (".jpg", ".jpeg", ".png", ".webp")
 def scene_images(proj: Project, scene_id: str) -> list[Path]:
     for d in (proj.images_dir / "final" / scene_id, proj.images_dir / scene_id):
         if d.exists():
-            return sorted([p for p in d.iterdir() if p.suffix.lower() in EXTS])
+            return sorted([p for p in d.iterdir() if not p.name.startswith("._") and p.suffix.lower() in EXTS])
     return []
 
 

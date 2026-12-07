@@ -1,0 +1,352 @@
+"""Audio-first Remotion renderer with per-scene content-hash caching."""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any
+
+from pipeline_ml import video as legacy_video
+from pipeline_ml.config import Project
+
+from . import loops, project as proj_mod, schema
+
+# Ensure Node/npm/npx are found even under minimal non-interactive PATH
+_NVM_BIN = sorted((Path.home() / ".nvm" / "versions" / "node").glob("*/bin"), reverse=True)
+
+
+def _remotion_env() -> dict[str, str]:
+    env = os.environ.copy()
+    extra = [str(p) for p in _NVM_BIN if p.is_dir()]
+    if extra:
+        env["PATH"] = ":".join(extra) + ":" + env.get("PATH", "")
+    return env
+
+
+def remotion_root() -> Path:
+    for candidate in (
+        proj_mod.ROOT / "remotion",
+        proj_mod.TOOLCHAIN.parent / "remotion",
+    ):
+        if (candidate / "package.json").is_file():
+            return candidate
+    raise FileNotFoundError("Missing remotion/ workspace directory")
+
+
+def find_browser_executable() -> str | None:
+    """Auto-detect local Chromium / headless shell so Remotion runs offline."""
+    override = os.environ.get("REMOTION_CHROME_EXECUTABLE", "").strip()
+    if override and Path(override).is_file():
+        return override
+    ms_pw = Path.home() / ".cache" / "ms-playwright"
+    if ms_pw.is_dir():
+        patterns = (
+            "chromium_headless_shell-*/chrome-linux*/headless_shell",
+            "chromium_headless_shell-*/chrome-*/chrome-headless-shell",
+            "chromium-*/chrome-linux*/chrome",
+        )
+        for pat in patterns:
+            hits = sorted(ms_pw.glob(pat), reverse=True)
+            for h in hits:
+                if h.is_file() and os.access(h, os.X_OK):
+                    return str(h)
+    for bin_name in ("chromium", "chromium-browser", "google-chrome"):
+        found = shutil.which(bin_name)
+        if found:
+            return found
+    return None
+
+
+def remotion_available() -> bool:
+    try:
+        root = remotion_root()
+    except FileNotFoundError:
+        return False
+    return (root / "node_modules" / ".bin" / "remotion").exists() or bool(
+        shutil.which("npx", path=_remotion_env().get("PATH"))
+    )
+
+
+def _load_cues_by_scene(proj: Project, lang: str, tl_scenes: list[dict]) -> dict[str, list[dict]]:
+    """Map sentence cues into scene-relative timestamps for Remotion SubtitleOverlay."""
+    lang_cfg = proj.cfg.get("languages", {}).get(lang) or {}
+    cues_rel = lang_cfg.get("sentence_cues")
+    if not cues_rel:
+        return {}
+    cues_path = proj.p(cues_rel)
+    if not cues_path.is_file():
+        return {}
+    lang_speed = float(lang_cfg.get("speed", 1.0))
+    by_seg = json.loads(cues_path.read_text(encoding="utf-8"))
+    out: dict[str, list[dict]] = {}
+    for sc in tl_scenes:
+        sid = sc["id"]
+        sc_start = float(sc["start"])
+        items: list[dict] = []
+        for seg in sc.get("segments", []):
+            seg_id = seg["id"]
+            seg_start = float(seg["start"])
+            for c in by_seg.get(seg_id, []):
+                rel_s = max(0.0, seg_start + float(c["start"]) / lang_speed - sc_start)
+                rel_e = max(rel_s + 0.1, seg_start + float(c["end"]) / lang_speed - sc_start)
+                items.append({"start": round(rel_s, 3), "end": round(rel_e, 3), "text": c["text"]})
+        out[sid] = items
+    return out
+
+
+def _default_card_for_scene(
+    proj: Project,
+    sb: schema.Storyboard | None,
+    sc_spec: schema.SceneSpec | None,
+    sid: str,
+    lang: str,
+    index: int,
+    has_image: bool,
+) -> tuple[str, dict[str, Any]]:
+    if sc_spec and sc_spec.card:
+        c = sc_spec.card.content.get(lang) or (
+            sc_spec.card.content.get(sb.master) if sb else None
+        ) or next(iter(sc_spec.card.content.values()), None)
+        if c is not None:
+            return sc_spec.card.type, c.model_dump()
+    raw_text = ""
+    if sc_spec:
+        raw_text = sc_spec.text.get(lang) or next(iter(sc_spec.text.values()), "")
+    if index == 0:
+        headline = (sb.titles.get(lang) if sb else "") or proj.cfg.get("title") or raw_text
+        return "TitleCard", {"kicker": sid.upper(), "headline": headline}
+    if has_image:
+        return "ImageBackdrop", {"caption": ""}
+    short = " ".join(raw_text.split())[:60]
+    return "QuoteCard", {"quote": short}
+
+
+def _project_root(proj: Project) -> Path:
+    if proj.dir.name == "render" and proj.dir.parent.name == "work":
+        return proj.dir.parents[1]
+    return proj.dir
+
+
+def build_language_props(
+    proj: Project,
+    lang: str,
+    timeline: dict[str, Any],
+    *,
+    staging_dir: Path,
+) -> dict[str, Any]:
+    """Build validated Remotion EpisodeProps for one language timeline."""
+    v = proj.video
+    width, height, fps = int(v["width"]), int(v["height"]), int(v["fps"])
+    proj_root = _project_root(proj)
+    sb_path = proj_root / "plan" / "storyboard.json"
+    sb: schema.Storyboard | None = None
+    if sb_path.is_file():
+        sb = schema.validate_storyboard(proj_mod.read_json(sb_path), strict_overflow=False)
+    spec_by_id = {s.id: s for s in sb.scenes} if sb else {}
+
+    tl_scenes = timeline["scenes"]
+    gap = float(timeline.get("gap", 0.0))
+    cues_by_scene = _load_cues_by_scene(proj, lang, tl_scenes)
+
+    theme_cfg = {**(sb.theme if sb else {}), **(proj.cfg.get("theme") or {})}
+    theme = {
+        "background": str(theme_cfg.get("background", "#0B0E14")),
+        "surface": str(theme_cfg.get("surface", "#131924")),
+        "accent": str(theme_cfg.get("accent", "#F5A623")),
+        "text": str(theme_cfg.get("text", "#EEF2F7")),
+        "muted": str(theme_cfg.get("muted", "#94A3B8")),
+        "showSubtitles": bool(theme_cfg.get("show_subtitles", True)),
+        "showProgressBar": bool(theme_cfg.get("show_progress_bar", True)),
+    }
+
+    staging_dir.mkdir(parents=True, exist_ok=True)
+    scenes_props: list[dict[str, Any]] = []
+    for idx, tl_sc in enumerate(tl_scenes):
+        sid = tl_sc["id"]
+        slot = float(tl_sc["slot"]) + (gap if idx < len(tl_scenes) - 1 else 0.0)
+        duration_frames = max(1, int(round(slot * fps)))
+        sc_spec = spec_by_id.get(sid)
+        imgs = legacy_video.scene_images(proj, sid)
+        card_type, card_payload = _default_card_for_scene(
+            proj, sb, sc_spec, sid, lang, idx, bool(imgs)
+        )
+
+        bg_mode = sc_spec.bg_mode if sc_spec else ("image" if imgs else "solid")
+        bg_src = ""
+        bg_assets_for_hash: list[str] = []
+
+        if bg_mode == "video_loop":
+            local_loop = proj.images_dir / "loops" / f"{sid}.mp4"
+            resolved = local_loop if local_loop.is_file() else (
+                loops.resolve_loop(
+                    sc_spec.loop_asset if sc_spec else "",
+                    tag=sc_spec.loop_tag if sc_spec else "",
+                )
+            )
+            if resolved and resolved.is_file():
+                rel = Path("loops") / f"{sid}.mp4"
+                dst = staging_dir / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(resolved, dst)
+                bg_src = rel.as_posix()
+                bg_assets_for_hash.append(f"{resolved.name}:{resolved.stat().st_size}")
+            else:
+                bg_mode = "solid"
+        elif bg_mode == "image" and imgs:
+            img = imgs[0]
+            rel = Path("images") / f"{sid}_{img.name}"
+            dst = staging_dir / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(img, dst)
+            bg_src = rel.as_posix()
+            bg_assets_for_hash.append(f"{img.name}:{int(img.stat().st_mtime)}:{img.stat().st_size}")
+        elif bg_mode == "image" and not imgs:
+            bg_mode = "solid"
+
+        cues = cues_by_scene.get(sid, [])
+        chash = schema.scene_content_hash(
+            scene_id=sid,
+            lang=lang,
+            duration_frames=duration_frames,
+            fps=fps,
+            width=width,
+            height=height,
+            card_type=card_type,
+            card_payload=card_payload,
+            bg_mode=bg_mode,
+            bg_assets=bg_assets_for_hash,
+            cues=cues,
+            theme=theme,
+        )
+        scenes_props.append({
+            "id": sid,
+            "chapter": (sc_spec.chapter if sc_spec and sc_spec.chapter else sid.upper()),
+            "durationInFrames": duration_frames,
+            "startSec": float(tl_sc.get("start", 0.0)),
+            "cardType": card_type,
+            "card": card_payload,
+            "bgMode": bg_mode,
+            "bgSrc": bg_src,
+            "motion": bool(v.get("motion", False)),
+            "cues": cues,
+            "_hash": chash,
+        })
+
+    return {
+        "lang": lang,
+        "title": (sb.titles.get(lang) if sb else "") or proj.cfg.get("title", proj.name),
+        "fps": fps,
+        "width": width,
+        "height": height,
+        "theme": theme,
+        "scenes": scenes_props,
+    }
+
+
+def _ensure_bundle(r_root: Path, bundle_dir: Path, public_dir: Path) -> Path:
+    """Bundle Remotion once per render pass so scene renders skip webpack startup."""
+    env = _remotion_env()
+    cmd = [
+        "npx", "remotion", "bundle", "src/index.ts",
+        "--out-dir", str(bundle_dir),
+        "--public-dir", str(public_dir),
+    ]
+    subprocess.run(cmd, cwd=r_root, env=env, check=True)
+    return bundle_dir
+
+
+def render_language_video(
+    proj: Project,
+    lang: str,
+    timeline: dict[str, Any],
+    *,
+    audio_path: Path | None = None,
+    only_scenes: list[str] | None = None,
+) -> dict[str, Any]:
+    """Render one language edition using per-scene cached Remotion clips + FFmpeg mux."""
+    r_root = remotion_root()
+    out_dir = proj.dir / "video"
+    cache_dir = out_dir / "remotion_cache"
+    staging_dir = proj.dir / f"remotion_public_{lang}"
+    bundle_dir = proj.dir / f"remotion_bundle_{lang}"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    staging_dir.mkdir(parents=True, exist_ok=True)
+
+    props = build_language_props(proj, lang, timeline, staging_dir=staging_dir)
+    props_path = proj.dir / f"remotion_props_{lang}.json"
+    proj_mod.write_json(props_path, props)
+
+    scenes = props["scenes"]
+    total = len(scenes)
+    chapters = [s["chapter"] for s in scenes]
+    browser = find_browser_executable()
+    env = _remotion_env()
+
+    need_render: list[tuple[int, dict[str, Any], Path]] = []
+    clip_paths: list[Path] = []
+    for idx, sc in enumerate(scenes):
+        clip = cache_dir / f"{lang}_{sc['id']}_{sc['_hash']}.mp4"
+        clip_paths.append(clip)
+        if only_scenes and sc["id"] not in only_scenes and clip.is_file() and clip.stat().st_size > 0:
+            continue
+        if not clip.is_file() or clip.stat().st_size == 0 or (only_scenes and sc["id"] in only_scenes):
+            need_render.append((idx, sc, clip))
+
+    if need_render:
+        _ensure_bundle(r_root, bundle_dir, staging_dir)
+        for idx, sc, clip in need_render:
+            sc_clean = {k: val for k, val in sc.items() if k != "_hash"}
+            clip_props = {
+                "lang": props["lang"],
+                "fps": props["fps"],
+                "width": props["width"],
+                "height": props["height"],
+                "sceneIndex": idx,
+                "totalScenes": total,
+                "chapterLabels": chapters,
+                "theme": props["theme"],
+                "scene": sc_clean,
+            }
+            cprops_path = staging_dir / f"_scene_{sc['id']}.json"
+            proj_mod.write_json(cprops_path, clip_props)
+            pending = clip.with_suffix(".pending.mp4")
+            cmd = [
+                "npx", "remotion", "render", str(bundle_dir), "SceneClip", str(pending),
+                f"--props={cprops_path}",
+                "--codec=h264",
+                "--pixel-format=yuv420p",
+                "--muted",
+                "--log=error",
+            ]
+            if browser:
+                cmd.append(f"--browser-executable={browser}")
+            subprocess.run(cmd, cwd=r_root, env=env, check=True)
+            pending.replace(clip)
+            print(f"[remotion {lang}] {sc['id']}: rendered {sc['durationInFrames']}f ({sc['cardType']})", flush=True)
+    else:
+        print(f"[remotion {lang}] all {total} scenes cached", flush=True)
+
+    lst = out_dir / f"_{lang}_remotion_list.txt"
+    lst.write_text("\n".join(f"file '{p.resolve()}'" for p in clip_paths) + "\n", encoding="utf-8")
+    silent = out_dir / f"{proj.name}_{lang}_silent.mp4"
+    pending_silent = silent.with_suffix(".pending.mp4")
+    subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy", str(pending_silent)],
+        check=True,
+    )
+    pending_silent.replace(silent)
+
+    final_audio = audio_path or Path(timeline["aligned"])
+    out_mp4 = out_dir / f"{proj.name}_{lang}.mp4"
+    options = proj.cfg.get("languages", {}).get(lang, {})
+    res = legacy_video._mux(
+        silent,
+        final_audio,
+        out_mp4,
+        preserve_audio_tail=options.get("preserve_audio_tail", False),
+    )
+    res["cached_scenes"] = total - len(need_render)
+    res["rendered_scenes"] = len(need_render)
+    return res

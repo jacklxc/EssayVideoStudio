@@ -12,13 +12,13 @@ import urllib.error
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from pipeline import config as visual_config, fetch, pick, review
+from pipeline import config as visual_config, fetch, pick, review, t2i
 from pipeline_ml import align, assemble, config, subtitle, thumb, tts, video
 
-from . import archive, project, social, speech, visuals, youtube
+from . import archive, audio_mix, ingest, loops, project, qc_gate, remotion_render, social, speech, visuals, youtube
 
-STEPS = ("configure", "fetch", "review", "tts", "speech", "timeline", "subtitles", "thumb", "video", "verify", "export")
-DEFAULT = ("review", "tts", "speech", "timeline", "subtitles", "thumb", "video", "verify", "export")
+STEPS = ("configure", "fetch", "review", "loops", "tts", "speech", "timeline", "mix", "subtitles", "thumb", "video", "verify", "export")
+DEFAULT = ("review", "loops", "tts", "speech", "timeline", "mix", "subtitles", "thumb", "video", "verify", "export")
 
 
 def media(root):
@@ -34,7 +34,15 @@ def media(root):
     return result
 
 
-def missing_visuals(proj):
+def missing_visuals(proj, *, renderer: str | None = None):
+    active_renderer = renderer or proj.cfg.get("renderer", "still")
+    if active_renderer == "remotion":
+        sb_path = proj.dir / "plan" / "storyboard.json"
+        if sb_path.is_file():
+            sb = project.read_json(sb_path)
+            need_img = {sc["id"] for sc in sb.get("scenes", []) if sc.get("bg_mode") == "image"}
+            return [sid for sid in proj.scene_ids() if sid in need_img and not video.scene_images(proj, sid)]
+        return []
     return [sid for sid in proj.scene_ids() if not video.scene_images(proj, sid)]
 
 
@@ -151,23 +159,70 @@ def run(root, args):
                 fetch.run(views, only=args.scene)
             index = review.build_index(views)
             print(f"REVIEW {index or views.candidates_dir / 'index.html'}")
+        elif step == "loops":
+            if (root / "plan" / "storyboard.json").is_file():
+                res = loops.generate_episode_loops(
+                    root,
+                    procedural_fallback=not getattr(args, "comfy_loops", False),
+                )
+                print(f"LOOPS {res}")
         elif step == "tts":
             make_tts(p, args.only)
         elif step == "speech":
             speech.analyze(root, model_name=args.asr_model, force=args.force)
         elif step == "timeline":
             align.build(p)
+        elif step == "mix":
+            mix_cfg = p.cfg.get("audio_mix") or {}
+            if mix_cfg.get("enabled"):
+                for lang in p.langs:
+                    tl_path = p.dir / (f"timeline_{lang}.json" if p.timeline_policy == "natural" else "timeline.json")
+                    if tl_path.is_file():
+                        res = audio_mix.mix_project_language(p, lang, tl_path)
+                        tl_data = project.read_json(tl_path)
+                        if p.timeline_policy == "natural":
+                            tl_data["mixed"] = res["audio"]
+                        else:
+                            tl_data.setdefault("languages", {}).setdefault(lang, {})["mixed"] = res["audio"]
+                        project.write_json(tl_path, tl_data)
         elif step in ("thumb", "video"):
-            missing = missing_visuals(p)
-            if missing:
-                project.write_json(stamped, {"stage": step, "state": "needs_images", "scenes": missing})
-                raise ValueError("等待选图：" + ", ".join(missing) +
-                                 f"。到 {root / 'visuals/candidates/index.html'} 选图，或放入带署名的自有素材")
-            (thumb.build if step == "thumb" else video.run)(p)
+            active_renderer = getattr(args, "renderer", None) or p.cfg.get("renderer", "still")
+            if step == "thumb":
+                missing = [sid for sid in p.scene_ids() if not video.scene_images(p, sid)]
+                if missing and active_renderer != "remotion":
+                    project.write_json(stamped, {"stage": step, "state": "needs_images", "scenes": missing})
+                    raise ValueError("等待选图：" + ", ".join(missing) +
+                                     f"。到 {root / 'visuals/candidates/index.html'} 选图，或放入带署名的自有素材")
+                thumb.build(p)
+            else:
+                missing = missing_visuals(p, renderer=active_renderer)
+                if missing:
+                    project.write_json(stamped, {"stage": step, "state": "needs_images", "scenes": missing})
+                    raise ValueError("等待选图：" + ", ".join(missing) +
+                                     f"。到 {root / 'visuals/candidates/index.html'} 选图，或放入带署名的自有素材")
+                if active_renderer == "remotion" and remotion_render.remotion_available():
+                    for code in p.langs:
+                        tl_path = p.dir / (f"timeline_{code}.json" if p.timeline_policy == "natural" else "timeline.json")
+                        tl_data = project.read_json(tl_path)
+                        if "languages" in tl_data and code in tl_data["languages"]:
+                            tl_lang = {"scenes": tl_data["scenes"], "gap": tl_data.get("gap", 0), **tl_data["languages"][code]}
+                        else:
+                            tl_lang = tl_data
+                        mixed = Path(tl_lang["mixed"]) if tl_lang.get("mixed") and Path(tl_lang["mixed"]).is_file() else None
+                        remotion_render.render_language_video(
+                            p, code, tl_lang, audio_path=mixed, only_scenes=args.scene
+                        )
+                else:
+                    video.run(p)
         elif step == "subtitles":
             subtitle.build(p)
         elif step == "verify":
             verify(p)
+            gate = qc_gate.run_qc_gate(root, p, raise_on_fail=False)
+            for w in gate.get("warnings", []):
+                print(f"QC_WARN {w}")
+            if not gate.get("passed", True):
+                raise ValueError("QC 门禁未通过：\n" + "\n".join(gate["errors"]))
         elif step == "export":
             visuals.verify_credits(root, p, video.scene_images)
             verify(p)
@@ -183,8 +238,23 @@ def main():
     new.add_argument("--id")
     new.add_argument("--lang", choices=project.LANGS, default="zh")
     new.add_argument("--translation", action="append", default=[], metavar="LANG=FILE")
-    for command in ("status", "configure", "plan", "pick", "image", "thumb", "tracks", "publish", "social", "archive"):
+    for command in ("status", "configure", "plan", "pick", "image", "t2i", "thumb", "tracks", "publish", "social", "mix", "qc", "archive"):
         sub.add_parser(command).add_argument("id")
+    memo_p = sub.add_parser("memo", help="老板模式：语音备忘/笔记 → 结构化文稿")
+    memo_p.add_argument("--memo", type=Path, default=None, help="语音备忘路径 (.m4a/.mp3/.wav/.ogg)")
+    memo_p.add_argument("--notes", type=Path, default=None, help="读书/主题笔记 (.md/.txt)")
+    memo_p.add_argument("--out", type=Path, required=True, help="输出主文稿路径 (.md)")
+    memo_p.add_argument("--lang", choices=project.LANGS, default="zh")
+    memo_p.add_argument("--book-title", default="")
+    memo_p.add_argument("--book-author", default="")
+    memo_p.add_argument("--thesis", default="")
+    memo_p.add_argument("--asr-model", default="large-v3")
+    memo_p.add_argument("--init-id", default="", help="成稿后直接初始化项目 ID")
+    loops_p = sub.add_parser("loops", help="管理或生成视频循环背景 (assets/loops/)")
+    loops_p.add_argument("id", nargs="?", default="", help="项目 ID（省略则只列出素材库）")
+    loops_p.add_argument("--list", action="store_true")
+    loops_p.add_argument("--comfy", action="store_true", help="使用本机 ComfyUI GPU 生成而非程序化垫底")
+    loops_p.add_argument("--max-new", type=int, default=5)
     sub.add_parser("library", help="列出 assets/library 中可用的本地复用素材")
     sub.add_parser("run", aliases=["resume"]).add_argument("id")
     sub.choices["plan"].add_argument("--languages", nargs="+", choices=project.LANGS, default=[])
@@ -218,7 +288,25 @@ def main():
     runner.add_argument("--scene", action="append")
     runner.add_argument("--only", action="append", default=[], metavar="LANG/SEGMENT")
     runner.add_argument("--asr-model", default="large-v3")
+    runner.add_argument("--renderer", choices=("remotion", "still"), default=None)
+    runner.add_argument("--comfy-loops", action="store_true")
     runner.add_argument("--force", action="store_true")
+    mix_p = sub.choices["mix"]
+    mix_p.add_argument("--lang", nargs="+", choices=project.LANGS, default=None)
+    mix_p.add_argument("--bgm", default="")
+    mix_p.add_argument("--bgm-db", type=float, default=-28.0)
+    mix_p.add_argument("--no-ducking", action="store_true")
+    mix_p.add_argument("--target-lufs", type=float, default=-14.0)
+    qc_p = sub.choices["qc"]
+    qc_p.add_argument("--strict-av", type=float, default=0.15)
+    qc_p.add_argument("--no-lufs", action="store_true")
+    qc_p.add_argument("--max-silence", type=float, default=2.0)
+    t2i_p = sub.choices["t2i"]
+    t2i_p.add_argument("--only", nargs="+", default=None, help="只生成指定场景 ID（如 s07）")
+    t2i_p.add_argument("--prompt", default="", help="临时覆盖提示词（配合 --only 单场景）")
+    t2i_p.add_argument("--steps", type=int, default=None)
+    t2i_p.add_argument("--draft", action="store_true", help="1536x864 快速草稿构图")
+    t2i_p.add_argument("--force", action="store_true", help="将旧图移入 bak/ 并重生成")
     sub.choices["archive"].add_argument("--root", type=Path)
     sub.add_parser("verify-archive").add_argument("path", type=Path)
     restored = sub.add_parser("restore")
@@ -237,6 +325,26 @@ def main():
             return
         if args.command == "library":
             print(json.dumps(visuals.list_library(), ensure_ascii=False, indent=2))
+            return
+        if args.command == "memo":
+            out_md = project.input_path(args.out)
+            res = ingest.draft_from_inputs(
+                memo_path=project.input_path(args.memo) if args.memo else None,
+                notes_path=project.input_path(args.notes) if args.notes else None,
+                out_path=out_md,
+                lang=args.lang,
+                book_title=args.book_title,
+                book_author=args.book_author,
+                thesis=args.thesis,
+                model_name=args.asr_model,
+                cache_dir=project.ROOT / "work" / "memo_cache",
+            )
+            if args.init_id:
+                res["project"] = str(project.initialize(out_md, args.init_id, args.lang, {}))
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return
+        if args.command == "loops" and (args.list or not args.id):
+            print(json.dumps(loops.list_loops(), ensure_ascii=False, indent=2))
             return
         if args.command == "restore":
             archive.restore(project.input_path(args.path).resolve(), args.id)
@@ -305,6 +413,65 @@ def main():
                 p = media(root)
                 result = social.build_social(root, p, use_llm=args.llm, force=args.force)
                 print(json.dumps(result, ensure_ascii=False, indent=2))
+            elif args.command == "loops":
+                res = loops.generate_episode_loops(
+                    root,
+                    procedural_fallback=not args.comfy,
+                    max_new_loops=args.max_new,
+                )
+                print(json.dumps(res, ensure_ascii=False, indent=2))
+            elif args.command == "mix":
+                p = media(root)
+                if args.bgm or args.no_ducking or args.bgm_db != -28.0 or args.target_lufs != -14.0:
+                    am = p.cfg.setdefault("audio_mix", {"enabled": True})
+                    am["enabled"] = True
+                    if args.bgm:
+                        am["bgm"] = args.bgm
+                    am["bgm_db"] = args.bgm_db
+                    am["ducking"] = not args.no_ducking
+                    am["target_lufs"] = args.target_lufs
+                out = {}
+                for code in (args.lang or list(p.langs)):
+                    tl_path = p.dir / (f"timeline_{code}.json" if p.timeline_policy == "natural" else "timeline.json")
+                    res = audio_mix.mix_project_language(p, code, tl_path)
+                    if p.timeline_policy == "natural" and tl_path.is_file():
+                        tl_data = project.read_json(tl_path)
+                        tl_data["mixed"] = res["audio"]
+                        project.write_json(tl_path, tl_data)
+                    out[code] = res
+                print(json.dumps(out, ensure_ascii=False, indent=2))
+            elif args.command == "t2i":
+                views = visual_config.load(root / "plan" / "visuals.yaml")
+                if args.prompt and args.only and len(args.only) == 1:
+                    sid = args.only[0]
+                    dst = views.final_dir / sid / "01.jpg"
+                    if dst.exists() and not args.force:
+                        raise ValueError(f"{sid}/01.jpg 已存在，加 --force 覆盖（旧图移入 bak/）")
+                    if dst.exists() and args.force:
+                        bak_dir = dst.parent / "bak"
+                        bak_dir.mkdir(exist_ok=True)
+                        shutil.move(str(dst), str(bak_dir / f"01_{int(dst.stat().st_mtime)}.jpg"))
+                    t2i.generate(views, args.prompt, dst, steps=args.steps or 25, draft=args.draft,
+                                 negative=t2i._default_negative(views))
+                    visuals.record_credit(root, sid, dst.name, title=args.prompt[:80],
+                                          creator="Local Qwen-Image-2.1", license="Author-generated",
+                                          landing="local://comfyui/qwen-image-2.1")
+                else:
+                    created = t2i.run(views, only=args.only, draft=args.draft, steps=args.steps, force=args.force) or []
+                    for sid, dst, prompt_txt in created:
+                        visuals.record_credit(root, sid, dst.name, title=prompt_txt[:80],
+                                              creator="Local Qwen-Image-2.1", license="Author-generated",
+                                              landing="local://comfyui/qwen-image-2.1")
+            elif args.command == "qc":
+                p = media(root)
+                res = qc_gate.run_qc_gate(
+                    root, p,
+                    strict_av_s=args.strict_av,
+                    check_audio_lufs=not args.no_lufs,
+                    max_silence_s=args.max_silence,
+                    raise_on_fail=True,
+                )
+                print(json.dumps(res, ensure_ascii=False, indent=2))
             elif args.command in ("run", "resume"):
                 try:
                     run(root, args)

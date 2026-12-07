@@ -48,12 +48,12 @@ def _concat_parts(parts: list[str], out_wav: str, out_mp3: str, sr: int = 24000)
 
 
 def gen_with_fallback(tts: ComfyTTS, text: str, lang: str, ls, out: Path,
-                      attempts: int = 5, depth: int = 0) -> float | None:
+                      attempts: int = 5, depth: int = 0, seed_offset: int = 0) -> float | None:
     """生成一段；时长离谱就换 seed/xvec 重试，仍不行就拆半递归。返回时长或 None。"""
     exp = len(text) / ls.rate
     lo, hi = exp * 0.45, exp * 2.4
     for att in range(attempts):
-        seed = 3301 + att * 173 + depth * 7 + len(text)
+        seed = 3301 + seed_offset + att * 173 + depth * 7 + len(text)
         f = tts.generate(text, lang, seed, f"ml_{lang}_{out.stem}_{int(time.time()) % 100000}",
                          ls.voice_audio, ls.voice_text, expected_s=exp,
                          x_vector_only=False, language=ls.language)
@@ -124,8 +124,18 @@ def run(proj: Project, langs: list[str] | None = None, only: list[str] | None = 
                 continue
             print(f"[{code} {i}/{len(todo)}] {sid} ({len(texts[sid])} 字)", flush=True)
             pending = seg_dir / "bak" / f"{sid}.take{time.time_ns()}.mp3"
+            seed_offset = 0
+            speech_report = proj.dir / "work" / "speech" / code / f"{sid}.json"
+            if speech_report.is_file():
+                try:
+                    import json as _json
+                    if not _json.loads(speech_report.read_text(encoding="utf-8")).get("passed", True):
+                        seed_offset = (int(time.time()) % 100000) + 1009
+                except Exception:
+                    pass
             d = gen_with_fallback(tts, texts[sid], code, ls, pending,
-                                  attempts=1 if force_split else 5)
+                                  attempts=1 if force_split else 5,
+                                  seed_offset=seed_offset)
             if d:
                 if dst.exists():
                     shutil.copy2(dst, seg_dir / "bak" / f"{sid}.old{time.time_ns()}.mp3")

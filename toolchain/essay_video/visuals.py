@@ -62,6 +62,23 @@ def list_library() -> list[dict]:
     return items
 
 
+def record_credit(root: Path, scene: str, filename: str, *, title: str, creator: str, license: str, landing: str) -> None:
+    """Append or replace a provenance record in visuals/credits.json and visuals/credits.md."""
+    project = root / "visuals"
+    list_path = project / "credits.json"
+    credits = read_json(list_path) if list_path.exists() else []
+    credits = [c for c in credits if not (c.get("scene") == scene and c.get("file") == filename)]
+    credits.append({
+        "scene": scene, "file": filename, "title": title,
+        "creator": creator, "license": license, "landing": landing,
+    })
+    write_json(list_path, credits)
+    write(project / "credits.md", "# 图片来源与署名\n\n" + "\n".join(
+        f"- {item['scene']}/{item['file']} · {item.get('title','')} · "
+        f"{item.get('creator','')} · {item.get('license','')} · {item.get('landing','')}"
+        for item in credits) + "\n")
+
+
 def import_image(root, scene, source, title="", creator="", license="", landing=""):
     project_id(scene)
     src_path, meta = resolve_library_asset(source)

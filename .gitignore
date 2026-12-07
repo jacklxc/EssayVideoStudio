@@ -31,5 +31,10 @@ Thumbs.db
 *.webp
 *.srt
 
+# Node / Remotion build artifacts
+remotion/node_modules/
+remotion/build/
+remotion/.remotion/
+
 # Documentation images (README assets) are public by design
 !docs/**

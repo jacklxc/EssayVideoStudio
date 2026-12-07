@@ -64,6 +64,8 @@ class ComfyTTS:
             if not dst.exists() or dst.stat().st_size != src.stat().st_size or dst.stat().st_mtime < src.stat().st_mtime:
                 shutil.copy2(src, dst)
             return src.name
+        if os.path.isdir(self.input_dir) and (Path(self.input_dir) / Path(voice_audio).name).is_file():
+            return Path(voice_audio).name
         return voice_audio
 
     # ── 基础设施 ──

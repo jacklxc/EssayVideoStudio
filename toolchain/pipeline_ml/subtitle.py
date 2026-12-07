@@ -50,12 +50,13 @@ def build(proj: Project, langs: list[str] | None = None, width: int = 42,
         ls = proj.lang(code)
         texts = ls.texts()
         cue_path = proj.cfg.get("languages", {}).get(code, {}).get("sentence_cues")
+        lang_speed = float(proj.cfg.get("languages", {}).get(code, {}).get("speed", 1.0))
         if cue_path:
             by_segment = json.loads(proj.p(cue_path).read_text(encoding="utf-8"))
             cues = [
                 {
-                    "start": segment["start"] + sentence["start"],
-                    "end": min(segment["end"], segment["start"] + sentence["end"]),
+                    "start": segment["start"] + sentence["start"] / lang_speed,
+                    "end": min(segment["end"], segment["start"] + sentence["end"] / lang_speed),
                     "id": segment["id"],
                     "text": sentence["text"],
                 }

@@ -287,7 +287,7 @@ def analyze(root, model_name="large-v3", force=False):
             expected = texts[sid]
             with original.open("rb") as media:
                 fingerprint = hashlib.file_digest(media, "sha256").hexdigest()
-            fingerprint = hashlib.sha256(f"{fingerprint}\n{expected}\n{model_name}\nv3".encode()).hexdigest()
+            fingerprint = hashlib.sha256(f"{fingerprint}\n{expected}\n{model_name}\nv4".encode()).hexdigest()
             if not force and report.exists() and clean.exists():
                 cached = read_json(report)
                 if cached.get("fingerprint") == fingerprint:
@@ -297,8 +297,22 @@ def analyze(root, model_name="large-v3", force=False):
                         failures.append(f"{lang}/{sid} 质检未通过，见 {report}")
                     continue
             if model is None:
-                model = WhisperModel(model_name, device="cpu", compute_type="int8",
-                                     cpu_threads=4, local_files_only=True)
+                use_cuda = False
+                try:
+                    out = subprocess.check_output(
+                        ["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+                        text=True, timeout=5,
+                    )
+                    if int(out.strip().splitlines()[0].strip()) >= 4000:
+                        use_cuda = True
+                except Exception:
+                    pass
+                if use_cuda:
+                    model = WhisperModel(model_name, device="cuda", compute_type="float16",
+                                         local_files_only=True)
+                else:
+                    model = WhisperModel(model_name, device="cpu", compute_type="int8",
+                                         cpu_threads=4, local_files_only=True)
             wave_data = _decode(original)
             if not len(wave_data):
                 failures.append(f"{lang}/{sid} 音频为空")
@@ -311,7 +325,7 @@ def analyze(root, model_name="large-v3", force=False):
             speech = get_speech_timestamps(whisper_input, VadOptions(
                 threshold=.55, min_speech_duration_ms=100, min_silence_duration_ms=280, speech_pad_ms=0))
             segments, _ = model.transcribe(whisper_input, language=lang, beam_size=3,
-                                           word_timestamps=True, initial_prompt=expected[:220],
+                                           word_timestamps=True,
                                            condition_on_previous_text=False)
             words = [(w.start, w.end, w.word, w.probability) for s in segments for w in s.words]
             transcript = "".join(word[2] for word in words)

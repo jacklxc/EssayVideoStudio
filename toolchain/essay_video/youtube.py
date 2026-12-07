@@ -10,7 +10,7 @@ import yaml
 from PIL import Image
 
 from pipeline_ml import align, subtitle, thumb, video
-from . import project as proj_mod
+from . import audio_mix, project as proj_mod, remotion_render
 
 ISO_639_2 = {"zh": "zho", "en": "eng", "ja": "jpn", "ko": "kor"}
 
@@ -29,6 +29,18 @@ def _transcode_m4a(src: Path, dst: Path) -> Path:
     subprocess.run(
         ["ffmpeg", "-y", "-v", "error", "-i", str(src), "-vn",
          "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(pending)],
+        check=True,
+    )
+    pending.replace(dst)
+    return dst
+
+
+def _transcode_mp3(src: Path, dst: Path) -> Path:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    pending = dst.with_name(f".{dst.name}.pending.mp3")
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-i", str(src), "-vn",
+         "-c:a", "libmp3lame", "-q:a", "2", str(pending)],
         check=True,
     )
     pending.replace(dst)
@@ -129,14 +141,23 @@ def export_tracks(
         out_dir = root / "deliverables" / "youtube_multitrack"
         out_dir.mkdir(parents=True, exist_ok=True)
 
-        silent = video._montage(proj, tl_data["scenes"], float(tl_data.get("gap", 0)), "yt_shared")
+        mix_enabled = bool((proj.cfg.get("audio_mix") or {}).get("enabled"))
         total_s = float(tl_data["total_s"])
         tracks_m4a: list[tuple[str, Path]] = []
 
         for code in targets:
             src_mp3 = Path(tl_data["languages"][code]["aligned"])
-            dst_mp3 = _atomic_copy(src_mp3, out_dir / f"{proj.name}_{code}_track.mp3")
-            dst_m4a = _transcode_m4a(src_mp3, out_dir / f"{proj.name}_{code}_track.m4a")
+            dst_mp3 = out_dir / f"{proj.name}_{code}_track.mp3"
+            dst_m4a = out_dir / f"{proj.name}_{code}_track.m4a"
+            if mix_enabled:
+                mix_out = work_dir / f"{proj.name}_{code}_mix.m4a"
+                mix_res = audio_mix.mix_project_language(proj, code, tl_path, out_audio=mix_out)
+                tl_data["languages"][code]["mixed"] = mix_res["audio"]
+                _atomic_copy(Path(mix_res["audio"]), dst_m4a)
+                _transcode_mp3(Path(mix_res["audio"]), dst_mp3)
+            else:
+                _atomic_copy(src_mp3, dst_mp3)
+                _transcode_m4a(src_mp3, dst_m4a)
             dur_m4a = _probe_duration(dst_m4a)
             if abs(dur_m4a - total_s) > 0.35:
                 raise ValueError(f"{code} 共享音轨时长偏差过大：{dur_m4a:.2f}s vs {total_s:.2f}s")
@@ -145,14 +166,33 @@ def export_tracks(
                 "mp3": str(dst_mp3),
                 "m4a": str(dst_m4a),
                 "duration_s": round(dur_m4a, 3),
+                "mixed": mix_enabled,
             }
+        if mix_enabled:
+            proj_mod.write_json(tl_path, tl_data)
+
+        master = proj.master if proj.master in targets else targets[0]
+        if proj.cfg.get("renderer", "still") == "remotion" and remotion_render.remotion_available():
+            master_tl_view = {
+                "scenes": tl_data["scenes"],
+                "gap": tl_data.get("gap", 0),
+                **tl_data["languages"][master],
+            }
+            master_audio_for_render = Path(
+                master_tl_view.get("mixed") or master_tl_view["aligned"]
+            )
+            remotion_render.render_language_video(
+                proj, master, master_tl_view, audio_path=master_audio_for_render
+            )
+            silent = proj.dir / "video" / f"{proj.name}_{master}_silent.mp4"
+        else:
+            silent = video._montage(proj, tl_data["scenes"], float(tl_data.get("gap", 0)), "yt_shared")
 
         subtitle.build(proj, targets, timeline_path=tl_path, out_dir=out_dir)
 
-        master = proj.master if proj.master in targets else targets[0]
-        master_mp3 = Path(tl_data["languages"][master]["aligned"])
+        master_audio = dict(tracks_m4a).get(master) or Path(tl_data["languages"][master]["aligned"])
         base_mp4 = out_dir / f"{proj.name}_shared_{master}.mp4"
-        video._mux(silent, master_mp3, base_mp4)
+        video._mux(silent, master_audio, base_mp4)
         summary["shared"]["shared_video"] = str(base_mp4)
 
         multi_mp4 = out_dir / f"{proj.name}_multitrack.mp4"
@@ -292,6 +332,11 @@ def build_publish(root: Path, proj, *, use_llm: bool = False, force: bool = Fals
                 desc_parts.append(body_paras[-1])
 
         tl_file = root / f"timeline_{code}.json"
+        if not tl_file.is_file():
+            for cand in (root / "work" / "youtube_shared" / "timeline_slot.json", root / "timeline.json"):
+                if cand.is_file():
+                    tl_file = cand
+                    break
         if tl_file.is_file():
             tl = proj_mod.read_json(tl_file)
             chapters = [f"{_format_chapter_ts(sc['start'])} {sc['id']}" for sc in tl.get("scenes", [])]

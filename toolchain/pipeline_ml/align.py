@@ -24,11 +24,27 @@ def _sr(p: Path) -> int:
     return int(out.splitlines()[0]) if out.strip() else 24000
 
 
-def _wav(proj: Project, lang: str, sid: str, wavd: Path, sr: int) -> Path:
+def _atempo_filter(speed: float) -> str:
+    """Build an FFmpeg atempo filter chain for any positive speed factor."""
+    factors: list[float] = []
+    s = float(speed)
+    while s > 2.0:
+        factors.append(2.0)
+        s /= 2.0
+    while s < 0.5:
+        factors.append(0.5)
+        s /= 0.5
+    factors.append(s)
+    return ",".join(f"atempo={f:.4f}" for f in factors)
+
+
+def _wav(proj: Project, lang: str, sid: str, wavd: Path, sr: int, speed: float = 1.0) -> Path:
     src = _seg_path(proj, lang, sid)
-    w = wavd / f"{sid}.wav"
+    tag = f"_x{speed:.2f}" if abs(speed - 1.0) > 1e-3 else ""
+    w = wavd / f"{sid}{tag}.wav"
     if (not w.exists()) or w.stat().st_mtime < src.stat().st_mtime:
-        sh(f"ffmpeg -y -loglevel error -i '{src}' -ar {sr} -ac 1 '{w}'")
+        af = f"-af '{_atempo_filter(speed)}' " if tag else ""
+        sh(f"ffmpeg -y -loglevel error -i '{src}' {af}-ar {sr} -ac 1 '{w}'")
     return w
 
 
@@ -74,6 +90,7 @@ def build_natural(proj: Project, langs: list[str] | None = None) -> dict:
         options = proj.cfg.get("languages", {}).get(lang, {})
         gap = float(options.get("gap", default_gap))
         gap_inner = float(options.get("gap_inner", default_inner))
+        lang_speed = float(options.get("speed", 1.0))
         edited_dir = proj.p(options["edited_wav"]) if options.get("edited_wav") else None
         edited_rate = None
         wavd = ls.segments_dir / "wav"
@@ -88,15 +105,17 @@ def build_natural(proj: Project, langs: list[str] | None = None) -> dict:
             start = cur
             sc_seg = []
             for j, sid in enumerate(segs):
-                if edited_dir:
+                if edited_dir and abs(lang_speed - 1.0) <= 1e-3:
                     w = edited_dir / f"{sid}.wav"
                     with wave.open(str(w), "rb") as audio:
                         edited_rate = edited_rate or audio.getframerate()
                         if (audio.getframerate(), audio.getnchannels(), audio.getsampwidth()) != (edited_rate, 1, 2):
                             raise ValueError(f"{w}: edited audio must use consistent mono PCM16")
                         d = audio.getnframes() / edited_rate
+                elif edited_dir:
+                    w, d, edited_rate = _seg_wave(proj, lang, sid, wavd, edited_rate, speed=lang_speed)
                 else:
-                    w = _wav(proj, lang, sid, wavd, sr)
+                    w = _wav(proj, lang, sid, wavd, sr, speed=lang_speed)
                     d = dur(w)
                 parts.append(w)
                 cues.append({"start": round(cur, 3), "end": round(cur + d, 3), "id": sid})
@@ -126,7 +145,7 @@ def build_natural(proj: Project, langs: list[str] | None = None) -> dict:
     return result
 
 
-def _seg_wave(proj: Project, lang: str, sid: str, wavd: Path, sr: int | None) -> tuple[Path, float, int]:
+def _seg_wave(proj: Project, lang: str, sid: str, wavd: Path, sr: int | None, speed: float = 1.0) -> tuple[Path, float, int]:
     """Return (wav_path, duration_s, sample_rate), preferring speech-cleaned edited_wav."""
     options = proj.cfg.get("languages", {}).get(lang, {})
     edited_dir = proj.p(options["edited_wav"]) if options.get("edited_wav") else None
@@ -138,10 +157,16 @@ def _seg_wave(proj: Project, lang: str, sid: str, wavd: Path, sr: int | None) ->
                 raise ValueError(f"{w}: edited audio must use mono PCM16")
             if sr is not None and rate != sr:
                 raise ValueError(f"{w}: inconsistent edited sample rate {rate} != {sr}")
-            return w, audio.getnframes() / rate, rate
+            raw_d = audio.getnframes() / rate
+        if abs(speed - 1.0) > 1e-3:
+            sp_w = wavd / f"{sid}_x{speed:.2f}.wav"
+            if (not sp_w.exists()) or sp_w.stat().st_mtime < w.stat().st_mtime:
+                sh(f"ffmpeg -y -loglevel error -i '{w}' -af '{_atempo_filter(speed)}' -ar {rate} -ac 1 '{sp_w}'")
+            return sp_w, dur(sp_w), rate
+        return w, raw_d, rate
     src = _seg_path(proj, lang, sid)
     rate = sr or _sr(src)
-    w = _wav(proj, lang, sid, wavd, rate)
+    w = _wav(proj, lang, sid, wavd, rate, speed=speed)
     return w, dur(w), rate
 
 
@@ -154,10 +179,11 @@ def build_scene_slot(proj: Project, langs: list[str] | None = None, speedup: flo
     scene_ids = proj.scene_ids()
 
     scene_dur, scene_segs = {l: {} for l in langs}, {l: {} for l in langs}
-    lang_inner, lang_sr = {}, {}
+    lang_inner, lang_sr, lang_speed = {}, {}, {}
     for l in langs:
         options = proj.cfg.get("languages", {}).get(l, {})
         lang_inner[l] = float(options.get("gap_inner", default_inner))
+        lang_speed[l] = float(options.get("speed", 1.0))
         wavd = proj.lang(l).segments_dir / "wav"
         wavd.mkdir(exist_ok=True)
         sr = None
@@ -166,7 +192,7 @@ def build_scene_slot(proj: Project, langs: list[str] | None = None, speedup: flo
             scene_segs[l][sc] = segs
             d_sum = 0.0
             for s in segs:
-                _, d_seg, sr = _seg_wave(proj, l, s, wavd, sr)
+                _, d_seg, sr = _seg_wave(proj, l, s, wavd, sr, speed=lang_speed[l])
                 d_sum += d_seg
             scene_dur[l][sc] = d_sum + lang_inner[l] * max(len(segs) - 1, 0)
         lang_sr[l] = sr or 24000
@@ -194,7 +220,7 @@ def build_scene_slot(proj: Project, langs: list[str] | None = None, speedup: flo
             segs = scene_segs[l][sc]
             pad = max(slot_d - scene_dur[l][sc], 0.0)
             for j, sid in enumerate(segs):
-                w, d, _ = _seg_wave(proj, l, sid, wavd, sr)
+                w, d, _ = _seg_wave(proj, l, sid, wavd, sr, speed=lang_speed[l])
                 parts.append(w)
                 cues.append({"start": round(cur, 3), "end": round(cur + d, 3), "id": sid})
                 cur += d
