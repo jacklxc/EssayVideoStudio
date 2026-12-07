@@ -79,13 +79,34 @@ export const BackdropLayer: React.FC<{
             const start = slot.startFrame;
             const dur = Math.max(1, slot.durFrames);
             const xf = Math.min(fps, Math.max(6, Math.round(dur * 0.3)));
-            const opacity =
-              i === 0
-                ? 1
-                : interpolate(frame, [start, start + xf], [0, 1], {
-                    extrapolateLeft: "clamp",
-                    extrapolateRight: "clamp",
-                  });
+            const end = start + dur;
+            const isLast = i === slots.length - 1;
+            // Proper crossfade: each slot fades IN at its start, holds, then fades
+            // OUT at its end. Previously slots only faded IN and stayed at opacity
+            // 1, so the previous image lingered at full opacity underneath the next
+            // one -> that lingering was the ghosting (残影). Now the outgoing slot
+            // dissolves out exactly as the incoming one fades in.
+            let opacity;
+            if (i === 0 && isLast) {
+              opacity = 1;
+            } else if (i === 0) {
+              opacity = interpolate(frame, [end, end + xf], [1, 0], {
+                extrapolateLeft: "clamp",
+                extrapolateRight: "clamp",
+              });
+            } else if (isLast) {
+              opacity = interpolate(frame, [start, start + xf], [0, 1], {
+                extrapolateLeft: "clamp",
+                extrapolateRight: "clamp",
+              });
+            } else {
+              opacity = interpolate(
+                frame,
+                [start, start + xf, end, end + xf],
+                [0, 1, 1, 0],
+                { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
+              );
+            }
             const scale = interpolate(frame, [start, start + dur], [1.0, 1.06], {
               extrapolateLeft: "clamp",
               extrapolateRight: "clamp",
@@ -168,15 +189,32 @@ export const BackdropLayer: React.FC<{
       return (
         <AbsoluteFill style={{ backgroundColor: theme.background }}>
           {srcs.map((s, i) => {
-            const fade =
-              i === 0
-                ? 1
-                : interpolate(
-                    frame,
-                    [i * seg - xf / 2, i * seg + xf / 2],
-                    [0, 1],
-                    { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
-                  );
+            // Proper crossfade: fade IN centered on this image's start, hold, then
+            // fade OUT centered on the NEXT boundary, so the previous image never
+            // lingers at full opacity underneath (that lingering = ghosting/残影).
+            const inC = i * seg;
+            const outC = (i + 1) * seg;
+            let fade;
+            if (i === 0 && N === 1) {
+              fade = 1;
+            } else if (i === 0) {
+              fade = interpolate(frame, [outC - xf / 2, outC + xf / 2], [1, 0], {
+                extrapolateLeft: "clamp",
+                extrapolateRight: "clamp",
+              });
+            } else if (i === N - 1) {
+              fade = interpolate(frame, [inC - xf / 2, inC + xf / 2], [0, 1], {
+                extrapolateLeft: "clamp",
+                extrapolateRight: "clamp",
+              });
+            } else {
+              fade = interpolate(
+                frame,
+                [inC - xf / 2, inC + xf / 2, outC - xf / 2, outC + xf / 2],
+                [0, 1, 1, 0],
+                { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
+              );
+            }
             return (
               <AbsoluteFill key={i} style={{ opacity: fade * baseOpacity }}>
                 <Img
