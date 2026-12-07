@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -257,6 +258,50 @@ def _ensure_bundle(r_root: Path, bundle_dir: Path, public_dir: Path) -> Path:
     return bundle_dir
 
 
+def _render_scene_clip(
+    r_root: Path,
+    bundle_dir: Path,
+    staging_dir: Path,
+    props: dict[str, Any],
+    idx: int,
+    sc: dict[str, Any],
+    clip: Path,
+    chapters: list[str],
+    total: int,
+    browser: str | None,
+    env: dict[str, str],
+) -> None:
+    """Render one scene clip via a dedicated Remotion subprocess."""
+    sc_clean = {k: val for k, val in sc.items() if k != "_hash"}
+    clip_props = {
+        "lang": props["lang"],
+        "fps": props["fps"],
+        "width": props["width"],
+        "height": props["height"],
+        "sceneIndex": idx,
+        "totalScenes": total,
+        "chapterLabels": chapters,
+        "theme": props["theme"],
+        "scene": sc_clean,
+    }
+    cprops_path = staging_dir / f"_scene_{sc['id']}.json"
+    proj_mod.write_json(cprops_path, clip_props)
+    pending = clip.with_suffix(".pending.mp4")
+    cmd = [
+        "npx", "remotion", "render", str(bundle_dir), "SceneClip", str(pending),
+        f"--props={cprops_path}",
+        "--codec=h264",
+        "--pixel-format=yuv420p",
+        "--muted",
+        "--log=error",
+    ]
+    if browser:
+        cmd.append(f"--browser-executable={browser}")
+    subprocess.run(cmd, cwd=r_root, env=env, check=True)
+    pending.replace(clip)
+    print(f"[remotion {props['lang']}] {sc['id']}: rendered {sc['durationInFrames']}f ({sc['cardType']})", flush=True)
+
+
 def render_language_video(
     proj: Project,
     lang: str,
@@ -296,35 +341,29 @@ def render_language_video(
 
     if need_render:
         _ensure_bundle(r_root, bundle_dir, staging_dir)
-        for idx, sc, clip in need_render:
-            sc_clean = {k: val for k, val in sc.items() if k != "_hash"}
-            clip_props = {
-                "lang": props["lang"],
-                "fps": props["fps"],
-                "width": props["width"],
-                "height": props["height"],
-                "sceneIndex": idx,
-                "totalScenes": total,
-                "chapterLabels": chapters,
-                "theme": props["theme"],
-                "scene": sc_clean,
-            }
-            cprops_path = staging_dir / f"_scene_{sc['id']}.json"
-            proj_mod.write_json(cprops_path, clip_props)
-            pending = clip.with_suffix(".pending.mp4")
-            cmd = [
-                "npx", "remotion", "render", str(bundle_dir), "SceneClip", str(pending),
-                f"--props={cprops_path}",
-                "--codec=h264",
-                "--pixel-format=yuv420p",
-                "--muted",
-                "--log=error",
-            ]
-            if browser:
-                cmd.append(f"--browser-executable={browser}")
-            subprocess.run(cmd, cwd=r_root, env=env, check=True)
-            pending.replace(clip)
-            print(f"[remotion {lang}] {sc['id']}: rendered {sc['durationInFrames']}f ({sc['cardType']})", flush=True)
+        # Scene-level parallelism: each remotion render is an independent subprocess
+        # (own Chrome + own pending file), so scenes can render concurrently.
+        # Cap workers to keep Chrome instances within RAM/CPU headroom.
+        workers = max(1, min(len(need_render), int(os.cpu_count() or 4) // 4))
+        if workers == 1:
+            todo = list(need_render)
+            for idx, sc, clip in todo:
+                _render_scene_clip(
+                    r_root, bundle_dir, staging_dir, props, idx, sc, clip,
+                    chapters, total, browser, env,
+                )
+        else:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                futs = [
+                    pool.submit(
+                        _render_scene_clip,
+                        r_root, bundle_dir, staging_dir, props, idx, sc, clip,
+                        chapters, total, browser, env,
+                    )
+                    for idx, sc, clip in need_render
+                ]
+                for f in futs:
+                    f.result()
     else:
         print(f"[remotion {lang}] all {total} scenes cached", flush=True)
 
