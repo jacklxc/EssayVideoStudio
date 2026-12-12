@@ -71,6 +71,7 @@ class LangCfg:
     voice_text: str = ""
     asr_lang: str = ""
     asr_prompt: str = ""
+    tts_backend: str = "comfy"   # comfy (ComfyUI QwenTTS) | breeze (Breeze-TTS-2 API)
 
     def texts(self) -> dict[str, str]:
         out = {}
@@ -150,5 +151,6 @@ def load(path: str | Path) -> Project:
             voice_text=lc.get("voice_text", ""),
             asr_lang=lc.get("asr_lang", code),
             asr_prompt=lc.get("asr_prompt", ""),
+            tts_backend=lc.get("tts_backend", "comfy"),
         )
     return proj

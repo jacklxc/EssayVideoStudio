@@ -16,6 +16,13 @@ MINIMAX_H3_MODELS = {
     "audio_vae": "minimax_h3_audio_vae_fp32.safetensors",
 }
 
+HYPERFLOW_MODELS = {
+    "unet": "minimax_h3_fl2va_hyperflow_flash_14b-int8_convrot.safetensors",
+    "clip": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+    "video_vae": "minimax_h3_video_vae_fp16.safetensors",
+    "audio_vae": "minimax_h3_audio_vae_fp32.safetensors",
+}
+
 
 def loops_dir() -> Path:
     return proj_mod.ROOT / "assets" / "loops"
@@ -215,6 +222,60 @@ def build_minimax_h3_workflow(
     return wf
 
 
+def build_hyperflow_workflow(
+    prompt: str,
+    *,
+    width: int = 768,
+    height: int = 448,
+    length: int = 97,
+    steps: int = 6,
+    seed: int = 42,
+    first_frame_name: str = "",
+    prefix: str = "essay_loop_hf",
+) -> dict:
+    """HyperFlow H3 Flash INT8 API workflow (14B, few-step, no CFG).
+
+    Mirrors ComfyUI-HyperFlow-Flash's hyperflow_t2v_int8 template.
+    """
+    if width % 32 != 0 or height % 32 != 0:
+        raise ValueError(f"HyperFlow dimensions must be multiples of 32, got {width}x{height}")
+    h3_inputs: dict = {
+        "clip": ["2", 0],
+        "vae": ["3", 0],
+        "prompt": prompt,
+        "width": int(width),
+        "height": int(height),
+        "length": int(length),
+    }
+    wf: dict = {
+        "1": {"class_type": "HyperFlowLoader", "inputs": {
+            "unet_name": HYPERFLOW_MODELS["unet"]}},
+        "2": {"class_type": "CLIPLoader", "inputs": {
+            "clip_name": HYPERFLOW_MODELS["clip"], "type": "minimax", "device": "default"}},
+        "3": {"class_type": "VAELoader", "inputs": {"vae_name": HYPERFLOW_MODELS["video_vae"]}},
+        "4": {"class_type": "VAELoader", "inputs": {"vae_name": HYPERFLOW_MODELS["audio_vae"]}},
+        "6": {"class_type": "HyperFlowSigmas", "inputs": {
+            "model": ["1", 0], "steps": int(steps)}},
+        "7": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}},
+        "8": {"class_type": "RandomNoise", "inputs": {"noise_seed": int(seed)}},
+        "9": {"class_type": "BasicGuider", "inputs": {
+            "model": ["1", 0], "conditioning": ["5", 0]}},
+        "10": {"class_type": "SamplerCustomAdvanced", "inputs": {
+            "noise": ["8", 0], "guider": ["9", 0], "sampler": ["7", 0],
+            "sigmas": ["6", 0], "latent_image": ["5", 1]}},
+        "11": {"class_type": "VAEDecode", "inputs": {"samples": ["10", 0], "vae": ["3", 0]}},
+        "12": {"class_type": "VAEDecodeAudio", "inputs": {"samples": ["10", 0], "vae": ["4", 0]}},
+        "13": {"class_type": "CreateVideo", "inputs": {"fps": 24, "audio": ["12", 0], "images": ["11", 0]}},
+        "14": {"class_type": "SaveVideo", "inputs": {
+            "filename_prefix": prefix, "format": "mp4", "codec": "h264", "video": ["13", 0]}},
+    }
+    if first_frame_name:
+        wf["50"] = {"class_type": "LoadImage", "inputs": {"image": first_frame_name}}
+        h3_inputs["first_frame"] = ["50", 0]
+    wf["5"] = {"class_type": "MiniMaxH3ImageToVideo", "inputs": h3_inputs}
+    return wf
+
+
 def _free_comfy_vram(comfy_url: str, min_free_mib: int = 19000, wait_s: float = 12.0) -> None:
     try:
         req = urllib.request.Request(
@@ -252,8 +313,13 @@ def generate_minimax_loop(
     target_width: int = 1280,
     target_height: int = 720,
     timeout_s: int = 900,
+    engine: str = "minimax",
 ) -> Path:
-    """Generate a muted 720p ambient video loop via local ComfyUI MiniMax H3 Turbo (T2V or I2V)."""
+    """Generate a muted 720p ambient video loop via local ComfyUI (T2V or I2V).
+
+    engine="minimax"  -> MiniMax H3 Turbo (GGUF TE + DmitryDB INT8 + Turbo LoRA)
+    engine="hyperflow" -> HyperFlow H3 Flash INT8 (14B, HyperFlowSigmas 6-step)
+    """
     validate_loop_prompt(prompt)
     free_mib = check_gpu_free_vram_mib()
     if free_mib is not None and free_mib < min_free_vram_mib:
@@ -285,14 +351,15 @@ def generate_minimax_loop(
 
     seed_val = int(seed if seed is not None else int(time.time() * 1000) % (2 ** 31))
     prefix = f"essay_h3_{out_path.stem}"
-    wf = build_minimax_h3_workflow(
+    builder = build_hyperflow_workflow if engine == "hyperflow" else build_minimax_h3_workflow
+    wf = builder(
         prompt, width=width, height=height, length=length, steps=steps,
         seed=seed_val, first_frame_name=first_frame_name, prefix=prefix,
     )
     body = json.dumps({"prompt": wf, "client_id": str(uuid.uuid4())}).encode()
     req = urllib.request.Request(api + "/prompt", data=body, headers={"Content-Type": "application/json"})
     pid = json.loads(urllib.request.urlopen(req, timeout=30).read())["prompt_id"]
-    print(f"[minimax-h3] submitted {pid} ({'I2V' if first_frame_name else 'T2V'} {width}x{height} {length}f {steps}steps)", flush=True)
+    print(f"[{engine}-h3] submitted {pid} ({'I2V' if first_frame_name else 'T2V'} {width}x{height} {length}f {steps}steps)", flush=True)
 
     deadline = time.time() + timeout_s
     entry = None
@@ -349,8 +416,16 @@ def generate_episode_loops(
     max_new_loops: int = schema.DEFAULT_MAX_NEW_LOOPS,
     register_reusable: bool = True,
     use_keyframe_ref: bool = False,
+    engine: str = "",
 ) -> dict:
     root = Path(root)
+    if not engine:
+        try:
+            import yaml as _yaml
+            _cfg = _yaml.safe_load((root / "project.yaml").read_text(encoding="utf-8")) or {}
+            engine = str((_cfg.get("video") or {}).get("h3_engine", "minimax"))
+        except Exception:
+            engine = "minimax"
     storyboard_path = root / "plan" / "storyboard.json"
     raw = json.loads(storyboard_path.read_text(encoding="utf-8"))
     storyboard = schema.validate_storyboard(
@@ -421,15 +496,17 @@ def generate_episode_loops(
             image_path=first_frame,
             comfy_url=comfy_url,
             min_free_vram_mib=min_free_vram_mib,
+            engine=engine,
         )
         if register_reusable:
             loop_id = f"{root.name}-{sc_id}"
+            gen_tag = "hyperflow-h3-flash" if engine == "hyperflow" else "minimax-h3"
             register_loop(
                 loop_id,
                 dst,
-                tags=[t for t in (loop_tag, "minimax-h3") if t],
+                tags=[t for t in (loop_tag, gen_tag) if t],
                 prompt=prompt_text,
-                generator="minimax-h3-turbo",
+                generator=("hyperflow-h3-flash" if engine == "hyperflow" else "minimax-h3-turbo"),
             )
         generated.append(sc_id)
 

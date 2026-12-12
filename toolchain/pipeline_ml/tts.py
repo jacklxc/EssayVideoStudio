@@ -86,10 +86,8 @@ def gen_with_fallback(tts: ComfyTTS, text: str, lang: str, ls, out: Path,
     return dur(out)
 
 
-def run(proj: Project, langs: list[str] | None = None, only: list[str] | None = None,
-        force_split: bool = False) -> dict:
-    tcfg = proj.tts
-    tts = ComfyTTS(
+def _make_comfy_tts(tcfg):
+    return ComfyTTS(
         url=tcfg["url"],
         output_dir=tcfg.get("output_dir"),
         input_dir=tcfg.get("input_dir"),
@@ -106,11 +104,39 @@ def run(proj: Project, langs: list[str] | None = None, only: list[str] | None = 
         repetition_penalty=tcfg.get("repetition_penalty", 1.05),
         max_new_tokens=tcfg.get("max_new_tokens", 0),
     )
-    if not tts.alive():
-        raise SystemExit(f"ComfyUI 不可用: {tts.url}")
+
+
+def _make_breeze_tts(tcfg):
+    from .breeze import BreezeTTS
+    bcfg = tcfg.get("breeze") or {}
+    return BreezeTTS(
+        model_dir=bcfg.get("model_dir", "~/breeze-tts-2"),
+        repo_dir=bcfg.get("repo_dir", "~/breeze-tts"),
+        python=bcfg.get("python", "~/anaconda3/envs/comfyui/bin/python"),
+        port=int(bcfg.get("port", 7860)),
+        output_dir=tcfg.get("output_dir"),
+        input_dir=tcfg.get("input_dir"),
+        cfg_scale=float(bcfg.get("cfg_scale", 1.0)),
+    )
+
+
+def run(proj: Project, langs: list[str] | None = None, only: list[str] | None = None,
+        force_split: bool = False) -> dict:
+    tcfg = proj.tts
+    backends: dict[str, object] = {}
     summary = {}
     for code in (langs or list(proj.langs)):
         ls = proj.lang(code)
+        backend_name = getattr(ls, "tts_backend", "comfy") or "comfy"
+        if backend_name not in backends:
+            backends[backend_name] = (_make_breeze_tts(tcfg) if backend_name == "breeze"
+                                      else _make_comfy_tts(tcfg))
+        tts = backends[backend_name]
+        if backend_name == "breeze":
+            if not tts.ensure_server():
+                raise SystemExit(f"Breeze TTS API 不可用: {tts.url}")
+        elif not tts.alive():
+            raise SystemExit(f"ComfyUI 不可用: {tts.url}")
         seg_dir = ls.segments_dir
         seg_dir.mkdir(parents=True, exist_ok=True)
         (seg_dir / "bak").mkdir(exist_ok=True)
