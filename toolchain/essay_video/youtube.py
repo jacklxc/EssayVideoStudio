@@ -339,7 +339,17 @@ def build_publish(root: Path, proj, *, use_llm: bool = False, force: bool = Fals
                     break
         if tl_file.is_file():
             tl = proj_mod.read_json(tl_file)
-            chapters = [f"{_format_chapter_ts(sc['start'])} {sc['id']}" for sc in tl.get("scenes", [])]
+            chapter_titles = {}
+            for sc in scenes:
+                ch = sc.get("chapter")
+                if isinstance(ch, dict):
+                    chapter_titles[sc.get("id")] = str(ch.get(code) or ch.get("en") or "").strip()
+                elif isinstance(ch, str) and ch.strip():
+                    chapter_titles[sc.get("id")] = ch.strip()
+            chapters = [
+                f"{_format_chapter_ts(sc['start'])} {chapter_titles.get(sc['id']) or sc['id']}"
+                for sc in tl.get("scenes", [])
+            ]
             if chapters:
                 desc_parts.append("Chapters:\n" + "\n".join(chapters))
 
