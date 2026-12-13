@@ -71,7 +71,7 @@ class LangCfg:
     voice_text: str = ""
     asr_lang: str = ""
     asr_prompt: str = ""
-    tts_backend: str = "comfy"   # comfy (ComfyUI QwenTTS) | breeze (Breeze-TTS-2 API)
+    tts_backend: str = "comfy"   # comfy (ComfyUI Qwen3 TTS) = DEFAULT for all languages; breeze (Breeze-TTS-2) opt-in only, never default
 
     def texts(self) -> dict[str, str]:
         out = {}
