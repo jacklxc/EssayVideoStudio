@@ -64,8 +64,8 @@ export const BackdropLayer: React.FC<{
       <AbsoluteFill
         style={{
           background: isProminent
-            ? "linear-gradient(180deg, rgba(11,14,20,0.16) 0%, rgba(11,14,20,0.68) 100%)"
-            : "linear-gradient(180deg, rgba(11,14,20,0.28) 0%, rgba(11,14,20,0.48) 100%)",
+            ? "linear-gradient(180deg, rgba(11,14,20,0.04) 0%, rgba(11,14,20,0.36) 100%)"
+            : "linear-gradient(180deg, rgba(11,14,20,0.10) 0%, rgba(11,14,20,0.28) 100%)",
         }}
       />
     );
