@@ -215,7 +215,7 @@ def build_language_props(
                 slots_cfg = getattr(sc_spec, "slots", None) if sc_spec else None
                 if slots_cfg:
                     bg_assets_for_hash.append("slots:" + json.dumps(
-                        [[s.get("type"), s.get("start"), s.get("end")] for s in slots_cfg]))
+                        [[s.get("type"), s.get("start"), s.get("end"), s.get("src")] for s in slots_cfg]))
                     img_idx = 0
                     n_slots = len(slots_cfg)
                     for si, sl in enumerate(slots_cfg):
@@ -227,8 +227,26 @@ def build_language_props(
                         if si == n_slots - 1:
                             df = max(1, duration_frames - sf)
                         if sl_type == "animation":
-                            bg_slots.append({"kind": "loop", "src": bg_src,
-                                             "startFrame": sf, "durFrames": df})
+                            slot_rel = bg_src
+                            slot_frames = bg_loop_frames
+                            slot_src_name = sl.get("src")
+                            if slot_src_name:
+                                cand = proj.images_dir / "loops" / Path(str(slot_src_name)).name
+                                if cand.is_file():
+                                    rel_s = Path("loops") / f"{sid}_{cand.name}"
+                                    dst_s = staging_dir / rel_s
+                                    dst_s.parent.mkdir(parents=True, exist_ok=True)
+                                    shutil.copy2(cand, dst_s)
+                                    slot_rel = rel_s.as_posix()
+                                    slot_frames = _probe_loop_frames(cand, fps)
+                                    bg_assets_for_hash.append(f"{cand.name}:{cand.stat().st_size}")
+                                else:
+                                    bg_assets_for_hash.append(f"MISSING_SLOT_SRC:{slot_src_name}")
+                            entry = {"kind": "loop", "src": slot_rel,
+                                     "startFrame": sf, "durFrames": df}
+                            if slot_frames:
+                                entry["loopFrames"] = slot_frames
+                            bg_slots.append(entry)
                             continue
                         img_idx += 1
                         img_name = f"slot_{img_idx:02d}.jpg"
@@ -246,8 +264,8 @@ def build_language_props(
                             bg_slots.append({"kind": "loop", "src": bg_src,
                                              "startFrame": sf, "durFrames": df})
                             bg_assets_for_hash.append(f"MISSING_SLOT:{sid}:{img_idx}")
-                    if not any(s["kind"] == "image" for s in bg_slots):
-                        bg_slots = []
+                    # All-animation slot layouts are valid: each animation slot
+                    # carries its own clip (slot "src") or the scene loop.
             else:
                 bg_mode = "solid"
         elif bg_mode == "image" and imgs:

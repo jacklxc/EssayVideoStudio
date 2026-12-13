@@ -147,7 +147,7 @@ export const BackdropLayer: React.FC<{
                   <BgVideoLoop
                     src={s}
                     durationInFrames={dur}
-                    loopFrames={scene.bgLoopFrames}
+                    loopFrames={slot.loopFrames ?? scene.bgLoopFrames}
                     style={{
                       width: "100%",
                       height: "100%",

@@ -29,6 +29,7 @@ export const BgSlotSchema = z.object({
   src: z.string(),
   startFrame: z.number(),
   durFrames: z.number(),
+  loopFrames: z.number().int().positive().optional(),
 });
 
 export const CardPayloadSchema = z.object({
