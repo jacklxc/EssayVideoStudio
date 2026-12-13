@@ -173,7 +173,7 @@ def build_language_props(
         "text": str(theme_cfg.get("text", "#EEF2F7")),
         "muted": str(theme_cfg.get("muted", "#94A3B8")),
         "showSubtitles": bool(theme_cfg.get("show_subtitles", True)),
-        "showProgressBar": bool(theme_cfg.get("show_progress_bar", True)),
+        "showProgressBar": bool(theme_cfg.get("show_progress_bar", False)),
     }
 
     staging_dir.mkdir(parents=True, exist_ok=True)
