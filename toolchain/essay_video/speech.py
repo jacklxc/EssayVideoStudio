@@ -47,13 +47,16 @@ def plan(lang,data):
     if not spans:
         return []
     speech_end_guard = .28 if lang in ('ja','zh') else .25
+    # Sentence-final syllables (esp. Japanese devoiced endings) sit below the
+    # VAD/word spans; give the trailing edge a wider guard so they survive.
+    final_guard = .45 if lang == 'ja' else (.35 if lang == 'zh' else .30)
     speech_start_guard = .19
     gaps=[(0,spans[0][0])] + [(a[1],b[0]) for a,b in zip(spans,spans[1:])] + [(spans[-1][1],duration)]
     edits=[]
     for left,right in gaps:
         first=left==0
         last=right==duration
-        lo=left+(0 if first else speech_end_guard)
+        lo=left+(0 if first else (final_guard if last else speech_end_guard))
         hi=right-(0 if last else speech_start_guard)
         if hi-lo < .08:
             continue
@@ -63,14 +66,14 @@ def plan(lang,data):
             if noisy:
                 edits.append((lo,hi,hi-lo,'mute'))
             continue
-        target=.68
+        target=.52
         if first or last:
-            if right-left > (.42 if first else .53):
-                keep = min(hi-lo,.10)
+            if right-left > (.42 if first else .65):
+                keep = min(hi-lo,.08 if first else .18)
                 edits.append((lo,hi,keep,'trim_edge'))
             elif noisy:
                 edits.append((lo,hi,hi-lo,'mute'))
-        elif right-left > .83:
+        elif right-left > .70:
             keep=max(.10,target-(speech_end_guard+speech_start_guard))
             if hi-lo-keep >= .12:
                 edits.append((lo,hi,keep,'trim_pause'))
@@ -287,7 +290,7 @@ def analyze(root, model_name="large-v3", force=False):
             expected = texts[sid]
             with original.open("rb") as media:
                 fingerprint = hashlib.file_digest(media, "sha256").hexdigest()
-            fingerprint = hashlib.sha256(f"{fingerprint}\n{expected}\n{model_name}\nv4".encode()).hexdigest()
+            fingerprint = hashlib.sha256(f"{fingerprint}\n{expected}\n{model_name}\nv5".encode()).hexdigest()
             if not force and report.exists() and clean.exists():
                 cached = read_json(report)
                 if cached.get("fingerprint") == fingerprint:
