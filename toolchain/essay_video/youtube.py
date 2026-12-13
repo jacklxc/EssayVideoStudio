@@ -341,7 +341,7 @@ def build_publish(root: Path, proj, *, use_llm: bool = False, force: bool = Fals
             tl = proj_mod.read_json(tl_file)
             chapter_titles = {}
             for sc in scenes:
-                ch = sc.get("chapter")
+                ch = sc.get("chapter_titles", sc.get("chapter"))
                 if isinstance(ch, dict):
                     chapter_titles[sc.get("id")] = str(ch.get(code) or ch.get("en") or "").strip()
                 elif isinstance(ch, str) and ch.strip():
