@@ -151,12 +151,24 @@ def build(proj: Project, langs: list[str] | None = None) -> dict:
             d.rectangle([margin, y + 4, margin + 46, y + 10], fill=(255, 178, 64))
             d.text((margin + 62, y - 8), kicker, font=f_kick, fill=(255, 198, 110))
             y += 44
+        highlight = str(cfg.get("highlight", ""))
+        accent = tuple(cfg.get("accent_color", (255, 196, 64)))
+        stroke_w = max(2, tsize // 30)
         for ln in lines:
-            # 描边保证亮背景上也能读
-            for dx in (-2, 0, 2):
-                for dy in (-2, 0, 2):
-                    d.text((margin + dx, y + dy), ln, font=f_title, fill=(0, 0, 0))
-            d.text((margin, y), ln, font=f_title, fill=(255, 255, 255))
+            # Optional highlight substring drawn in accent color (feed pop);
+            # thick stroke keeps big type readable over bright backgrounds.
+            segments = [(ln, (255, 255, 255))]
+            if highlight and highlight in ln:
+                i = ln.index(highlight)
+                segments = [(ln[:i], (255, 255, 255)), (highlight, accent),
+                            (ln[i + len(highlight):], (255, 255, 255))]
+            x = margin
+            for seg_text, seg_color in segments:
+                if not seg_text:
+                    continue
+                d.text((x, y), seg_text, font=f_title, fill=seg_color,
+                       stroke_width=stroke_w, stroke_fill=(0, 0, 0))
+                x += d.textlength(seg_text, font=f_title)
             y += line_h
         if footer:
             y += 10
