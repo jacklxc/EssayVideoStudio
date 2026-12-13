@@ -29,11 +29,19 @@ const BgVideoLoop: React.FC<{
   src: string;
   durationInFrames: number;
   loopFrames?: number;
+  baseFrame?: number;
   style: React.CSSProperties;
-}> = ({ src, durationInFrames, loopFrames, style }) => {
+}> = ({ src, durationInFrames, loopFrames, baseFrame = 0, style }) => {
   const video = <OffthreadVideo src={src} muted style={style} />;
   if (!loopFrames || loopFrames <= 0 || loopFrames >= durationInFrames) {
-    return video;
+    // Even single-playback needs the baseFrame Sequence: slots after the first
+    // sit at absolute composition frames, and a bare OffthreadVideo would seek
+    // by that absolute time instead of slot-local time.
+    return (
+      <Sequence from={baseFrame} durationInFrames={durationInFrames}>
+        {video}
+      </Sequence>
+    );
   }
   const reps = Math.ceil(durationInFrames / loopFrames);
   return (
@@ -41,7 +49,7 @@ const BgVideoLoop: React.FC<{
       {Array.from({ length: reps }).map((_, i) => (
         <Sequence
           key={i}
-          from={i * loopFrames}
+          from={baseFrame + i * loopFrames}
           durationInFrames={Math.min(loopFrames, durationInFrames - i * loopFrames)}
         >
           {video}
@@ -148,6 +156,7 @@ export const BackdropLayer: React.FC<{
                     src={s}
                     durationInFrames={dur}
                     loopFrames={slot.loopFrames ?? scene.bgLoopFrames}
+                    baseFrame={start}
                     style={{
                       width: "100%",
                       height: "100%",
