@@ -26,6 +26,20 @@ def _remotion_env() -> dict[str, str]:
     return env
 
 
+def _probe_loop_frames(path: Path, fps: int) -> int:
+    """Frames in a loop clip at render fps (for TSX-side seamless looping)."""
+    try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+             "-of", "json", str(path)],
+            capture_output=True, text=True, timeout=30, check=True,
+        ).stdout
+        dur = float(json.loads(out)["format"]["duration"])
+        return max(1, int(round(dur * fps)))
+    except Exception:
+        return 0
+
+
 def remotion_root() -> Path:
     for candidate in (
         proj_mod.ROOT / "remotion",
@@ -179,6 +193,7 @@ def build_language_props(
         bg_srcs: list[str] = []
         bg_slots: list[dict[str, Any]] = []
         bg_assets_for_hash: list[str] = []
+        bg_loop_frames = 0
 
         if bg_mode == "video_loop":
             local_loop = proj.images_dir / "loops" / f"{sid}.mp4"
@@ -195,6 +210,7 @@ def build_language_props(
                 shutil.copy2(resolved, dst)
                 bg_src = rel.as_posix()
                 bg_assets_for_hash.append(f"{resolved.name}:{resolved.stat().st_size}")
+                bg_loop_frames = _probe_loop_frames(resolved, fps)
                 # Slot-based rendering: animation slot + sentence-aligned image slots.
                 slots_cfg = getattr(sc_spec, "slots", None) if sc_spec else None
                 if slots_cfg:
@@ -277,6 +293,8 @@ def build_language_props(
             "cues": cues,
             "_hash": chash,
         })
+        if bg_loop_frames:
+            scenes_props[-1]["bgLoopFrames"] = bg_loop_frames
 
     return {
         "lang": lang,

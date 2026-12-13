@@ -2,8 +2,8 @@ import React from "react";
 import {
   AbsoluteFill,
   Img,
-  Loop,
   OffthreadVideo,
+  Sequence,
   interpolate,
   spring,
   staticFile,
@@ -20,6 +20,36 @@ function resolveAsset(src: string): string {
   }
   return staticFile(src.replace(/^\/+/, ""));
 }
+
+// Loop a background clip by its OWN duration: OffthreadVideo seeks by local
+// frame time, so wrapping it in <Loop> of the whole scene duration would seek
+// past the file end and freeze on the last frame until the scene cut. Each
+// Sequence restarts local time at 0, so the clip replays seamlessly.
+const BgVideoLoop: React.FC<{
+  src: string;
+  durationInFrames: number;
+  loopFrames?: number;
+  style: React.CSSProperties;
+}> = ({ src, durationInFrames, loopFrames, style }) => {
+  const video = <OffthreadVideo src={src} muted style={style} />;
+  if (!loopFrames || loopFrames <= 0 || loopFrames >= durationInFrames) {
+    return video;
+  }
+  const reps = Math.ceil(durationInFrames / loopFrames);
+  return (
+    <>
+      {Array.from({ length: reps }).map((_, i) => (
+        <Sequence
+          key={i}
+          from={i * loopFrames}
+          durationInFrames={Math.min(loopFrames, durationInFrames - i * loopFrames)}
+        >
+          {video}
+        </Sequence>
+      ))}
+    </>
+  );
+};
 
 function renderHighlightedText(
   text: string,
@@ -114,18 +144,17 @@ export const BackdropLayer: React.FC<{
             return (
               <AbsoluteFill key={i} style={{ opacity }}>
                 {slot.kind === "loop" ? (
-                  <Loop durationInFrames={dur}>
-                    <OffthreadVideo
-                      src={s}
-                      muted
-                      style={{
-                        width: "100%",
-                        height: "100%",
-                        objectFit: "cover",
-                        opacity: isProminent ? 0.88 : 0.85,
-                      }}
-                    />
-                  </Loop>
+                  <BgVideoLoop
+                    src={s}
+                    durationInFrames={dur}
+                    loopFrames={scene.bgLoopFrames}
+                    style={{
+                      width: "100%",
+                      height: "100%",
+                      objectFit: "cover",
+                      opacity: isProminent ? 0.88 : 0.85,
+                    }}
+                  />
                 ) : (
                   <Img
                     src={s}
@@ -149,18 +178,17 @@ export const BackdropLayer: React.FC<{
       // Fallback: no slots — legacy full-scene loop.
       return (
         <AbsoluteFill style={{ backgroundColor: theme.background }}>
-          <Loop durationInFrames={durationInFrames}>
-            <OffthreadVideo
-              src={src}
-              muted
-              style={{
-                width: "100%",
-                height: "100%",
-                objectFit: "cover",
-                opacity: isProminent ? 0.88 : 0.85,
-              }}
-            />
-          </Loop>
+          <BgVideoLoop
+            src={src}
+            durationInFrames={durationInFrames}
+            loopFrames={scene.bgLoopFrames}
+            style={{
+              width: "100%",
+              height: "100%",
+              objectFit: "cover",
+              opacity: isProminent ? 0.88 : 0.85,
+            }}
+          />
           {overlay}
         </AbsoluteFill>
       );

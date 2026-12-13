@@ -58,6 +58,7 @@ export const ScenePropsSchema = z.object({
   bgSrc: z.string().default(""),
   bgSrcs: z.array(z.string()).optional(),
   bgSlots: z.array(BgSlotSchema).optional(),
+  bgLoopFrames: z.number().int().positive().optional(),
   motion: z.boolean().default(false),
   cues: z.array(CueSchema).default([]),
 });
