@@ -232,6 +232,8 @@ def build_language_props(
                             slot_src_name = sl.get("src")
                             if slot_src_name:
                                 cand = proj.images_dir / "loops" / Path(str(slot_src_name)).name
+                                if not cand.is_file():
+                                    cand = loops.resolve_loop(str(slot_src_name)) or cand
                                 if cand.is_file():
                                     rel_s = Path("loops") / f"{sid}_{cand.name}"
                                     dst_s = staging_dir / rel_s

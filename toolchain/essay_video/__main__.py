@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 from pipeline import config as visual_config, fetch, pick, review, t2i
 from pipeline_ml import align, assemble, config, subtitle, thumb, tts, video
 
-from . import archive, audio_mix, ingest, loops, project, qc_gate, remotion_render, social, speech, visuals, youtube
+from . import archive, assets_lib, audio_mix, ingest, loops, project, qc_gate, remotion_render, social, speech, visuals, youtube
 
 STEPS = ("configure", "fetch", "review", "loops", "tts", "speech", "timeline", "mix", "subtitles", "thumb", "video", "verify", "export")
 DEFAULT = ("review", "loops", "tts", "speech", "timeline", "mix", "subtitles", "thumb", "video", "verify", "export")
@@ -256,6 +256,9 @@ def main():
     loops_p.add_argument("--comfy", action="store_true", help="使用本机 ComfyUI GPU 生成而非程序化垫底")
     loops_p.add_argument("--max-new", type=int, default=5)
     sub.add_parser("library", help="列出 assets/library 中可用的本地复用素材")
+    assets_p = sub.add_parser("assets", help="管理统一素材库 (assets/)：列出、编目与同步备份")
+    assets_p.add_argument("action", nargs="?", choices=("list", "catalog", "sync"), default="list")
+    assets_p.add_argument("--dest", type=Path, default=None, help="sync 目标目录（如 E:\\XiangciVideos\\Assets）")
     sub.add_parser("run", aliases=["resume"]).add_argument("id")
     sub.choices["plan"].add_argument("--languages", nargs="+", choices=project.LANGS, default=[])
     sub.choices["pick"].add_argument("choices", nargs="+")
@@ -325,6 +328,17 @@ def main():
             return
         if args.command == "library":
             print(json.dumps(visuals.list_library(), ensure_ascii=False, indent=2))
+            return
+        if args.command == "assets":
+            if args.action == "list":
+                print(json.dumps(assets_lib.build_catalog(), ensure_ascii=False, indent=2))
+            elif args.action == "catalog":
+                cat = assets_lib.build_catalog()
+                print(f"CATALOG library={len(cat['library'])} loops={len(cat['loops'])} music={len(cat['music'])} channel={len(cat['channel'])}")
+            elif args.action == "sync":
+                if not args.dest:
+                    raise ValueError("assets sync 需要 --dest <目标目录>")
+                print(json.dumps(assets_lib.sync_to_dir(project.input_path(args.dest).resolve()), ensure_ascii=False, indent=2))
             return
         if args.command == "memo":
             out_md = project.input_path(args.out)
