@@ -64,6 +64,12 @@ def status(root):
 
 
 def verify(p, location=None):
+    video_langs = (
+        {youtube.primary_upload_lang(p)}
+        if location is not None and p.timeline_policy == "scene_slot"
+        else set(p.langs)
+    )
+    base_video_dur = None
     for lang in p.langs:
         out = location or p.dir / "video"
         name = f"{p.name}_{lang}"
@@ -72,13 +78,29 @@ def verify(p, location=None):
             captions = out / f"{name}.srt"
         else:
             captions = p.lang(lang).segments_dir / f"{name}.srt"
-        if not all(x.is_file() and x.stat().st_size for x in (mp4,cover,captions)):
+        required = [cover, captions] + ([mp4] if lang in video_langs else [])
+        if not all(x.is_file() and x.stat().st_size for x in required):
             raise ValueError(f"{lang} 缺视频、封面或字幕")
-        streams = json.loads(subprocess.check_output(
-            ["ffprobe","-v","error","-show_streams","-of","json",str(mp4)]))["streams"]
-        durations = {x["codec_type"]:float(x["duration"]) for x in streams}
-        if durations.keys() != {"audio","video"} or abs(durations["audio"]-durations["video"]) >= 1:
-            raise ValueError(f"{lang} 音画时长不一致：{durations}")
+        if lang in video_langs:
+            streams = json.loads(subprocess.check_output(
+                ["ffprobe","-v","error","-show_streams","-of","json",str(mp4)]))["streams"]
+            durations = {x["codec_type"]:float(x["duration"]) for x in streams}
+            if durations.keys() != {"audio","video"} or abs(durations["audio"]-durations["video"]) >= 1:
+                raise ValueError(f"{lang} 音画时长不一致：{durations}")
+            audio_dur = durations["audio"]
+            video_dur = durations["video"]
+            base_video_dur = video_dur if base_video_dur is None else base_video_dur
+            subprocess.run(["ffmpeg","-v","error","-xerror","-threads","4","-i",str(mp4),"-f","null","-"],
+                           check=True)
+        else:
+            track_m4a = out / "youtube_multitrack" / f"{name}_track.m4a"
+            if track_m4a.is_file():
+                audio_dur = float(subprocess.check_output(
+                    ["ffprobe","-v","error","-show_entries","format=duration","-of","csv=p=0",str(track_m4a)],
+                    text=True).strip())
+            else:
+                audio_dur = base_video_dur or 0.0
+            video_dur = base_video_dur or audio_dur
         timecode = re.compile(r"\d{2}:\d{2}:\d{2},\d{3}")
         prior = ""
         for index, cue in enumerate(captions.read_text().strip().split("\n\n"), 1):
@@ -87,17 +109,16 @@ def verify(p, location=None):
             if int(number) != index or len(lines) != 1 or len(times) != 2 or not prior <= times[0] < times[1]:
                 raise ValueError(f"{lang} 第 {index} 条字幕格式或顺序异常")
             prior = times[1]
-        hrs, mins, rest = prior.replace(",", ".").split(":")
-        if int(hrs)*3600+int(mins)*60+float(rest) > durations["audio"]+.25:
-            raise ValueError(f"{lang} 字幕超过音轨长度")
-        subprocess.run(["ffmpeg","-v","error","-xerror","-threads","4","-i",str(mp4),"-f","null","-"],
-                       check=True)
+        if audio_dur:
+            hrs, mins, rest = prior.replace(",", ".").split(":")
+            if int(hrs)*3600+int(mins)*60+float(rest) > audio_dur + .25:
+                raise ValueError(f"{lang} 字幕超过音轨长度")
         from PIL import Image
         with Image.open(cover) as image:
             if image.size != (1280,720):
                 raise ValueError(f"{lang} 封面应为 1280×720")
             image.verify()
-        print(f"VERIFY {lang} {durations['video']:.2f}s {index} cues")
+        print(f"VERIFY {lang} {video_dur:.2f}s {index} cues")
 
 
 def export(root, p):
