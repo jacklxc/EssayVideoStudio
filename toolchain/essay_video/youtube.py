@@ -55,6 +55,19 @@ def _probe_duration(path: Path) -> float:
     return float(out)
 
 
+def primary_upload_lang(proj, langs: list[str] | None = None) -> str:
+    """Return the original-track language for YouTube Route B (default: en when present)."""
+    targets = langs or list(proj.langs)
+    yt_cfg = proj.cfg.get("youtube") or {}
+    configured = str(yt_cfg.get("primary_lang") or yt_cfg.get("base_lang") or "").strip()
+    if configured and configured in targets:
+        return configured
+    if "en" in targets:
+        return "en"
+    master = getattr(proj, "master", "")
+    return master if master in targets else targets[0]
+
+
 def render_thumbnails(
     root: Path,
     proj,
@@ -111,6 +124,7 @@ def export_tracks(
     mode: str = "natural",
     langs: list[str] | None = None,
     speedup: float = 1.0,
+    include_multitrack: bool = False,
 ) -> dict:
     """Export YouTube-ready standalone audio tracks or aligned multi-language audio deliverables."""
     targets = langs or list(proj.langs)
@@ -171,42 +185,46 @@ def export_tracks(
         if mix_enabled:
             proj_mod.write_json(tl_path, tl_data)
 
-        master = proj.master if proj.master in targets else targets[0]
+        base_lang = primary_upload_lang(proj, targets)
         if proj.cfg.get("renderer", "still") == "remotion" and remotion_render.remotion_available():
-            master_tl_view = {
+            base_tl_view = {
                 "scenes": tl_data["scenes"],
                 "gap": tl_data.get("gap", 0),
-                **tl_data["languages"][master],
+                **tl_data["languages"][base_lang],
             }
-            master_audio_for_render = Path(
-                master_tl_view.get("mixed") or master_tl_view["aligned"]
+            base_audio_for_render = Path(
+                base_tl_view.get("mixed") or base_tl_view["aligned"]
             )
             remotion_render.render_language_video(
-                proj, master, master_tl_view, audio_path=master_audio_for_render
+                proj, base_lang, base_tl_view, audio_path=base_audio_for_render
             )
-            silent = proj.dir / "video" / f"{proj.name}_{master}_silent.mp4"
+            silent = proj.dir / "video" / f"{proj.name}_{base_lang}_silent.mp4"
         else:
             silent = video._montage(proj, tl_data["scenes"], float(tl_data.get("gap", 0)), "yt_shared")
 
         subtitle.build(proj, targets, timeline_path=tl_path, out_dir=out_dir)
 
-        master_audio = dict(tracks_m4a).get(master) or Path(tl_data["languages"][master]["aligned"])
-        base_mp4 = out_dir / f"{proj.name}_shared_{master}.mp4"
-        video._mux(silent, master_audio, base_mp4)
+        base_audio = dict(tracks_m4a).get(base_lang) or Path(tl_data["languages"][base_lang]["aligned"])
+        # Store the Route B base video once in deliverables/ to avoid an identical *_shared_*.mp4 duplicate.
+        base_mp4 = root / "deliverables" / f"{proj.name}_{base_lang}.mp4"
+        base_mp4.parent.mkdir(parents=True, exist_ok=True)
+        video._mux(silent, base_audio, base_mp4)
+        summary["shared"]["base_lang"] = base_lang
         summary["shared"]["shared_video"] = str(base_mp4)
 
-        multi_mp4 = out_dir / f"{proj.name}_multitrack.mp4"
-        pending_mp4 = multi_mp4.with_name(f".{multi_mp4.name}.pending.mp4")
-        cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(silent)]
-        for _, m4a in tracks_m4a:
-            cmd.extend(["-i", str(m4a)])
-        cmd.extend(["-map", "0:v:0"])
-        for idx, (code, _) in enumerate(tracks_m4a, 1):
-            cmd.extend(["-map", f"{idx}:a:0", f"-metadata:s:a:{idx - 1}", f"language={ISO_639_2.get(code, code)}"])
-        cmd.extend(["-c:v", "copy", "-c:a", "copy", "-shortest", "-movflags", "+faststart", str(pending_mp4)])
-        subprocess.run(cmd, check=True)
-        pending_mp4.replace(multi_mp4)
-        summary["shared"]["multitrack_video"] = str(multi_mp4)
+        if include_multitrack:
+            multi_mp4 = out_dir / f"{proj.name}_multitrack.mp4"
+            pending_mp4 = multi_mp4.with_name(f".{multi_mp4.name}.pending.mp4")
+            cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(silent)]
+            for _, m4a in tracks_m4a:
+                cmd.extend(["-i", str(m4a)])
+            cmd.extend(["-map", "0:v:0"])
+            for idx, (code, _) in enumerate(tracks_m4a, 1):
+                cmd.extend(["-map", f"{idx}:a:0", f"-metadata:s:a:{idx - 1}", f"language={ISO_639_2.get(code, code)}"])
+            cmd.extend(["-c:v", "copy", "-c:a", "copy", "-shortest", "-movflags", "+faststart", str(pending_mp4)])
+            subprocess.run(cmd, check=True)
+            pending_mp4.replace(multi_mp4)
+            summary["shared"]["multitrack_video"] = str(multi_mp4)
         print(f"TRACKS_SHARED {out_dir}")
 
     return summary
@@ -224,13 +242,18 @@ def _upload_checklist(root: Path, proj) -> list[str]:
     d = root / "deliverables"
     multi = d / "youtube_multitrack"
     tracks = d / "audio_tracks"
-    master = proj.master if hasattr(proj, "master") and proj.master in proj.langs else proj.langs[0]
-    shared_base = multi / f"{proj.name}_shared_{master}.mp4"
+    base_lang = primary_upload_lang(proj)
+    deliverable_base = d / f"{proj.name}_{base_lang}.mp4"
+    legacy_shared = multi / f"{proj.name}_shared_{base_lang}.mp4"
+    shared_base = deliverable_base if deliverable_base.is_file() else legacy_shared
     multitrack_mp4 = multi / f"{proj.name}_multitrack.mp4"
 
     lines = ["## Upload checklist", ""]
+    has_dubs = multi.is_dir() and any(
+        (multi / f"{proj.name}_{c}_track.m4a").is_file() for c in proj.langs if c != base_lang
+    )
     separate = [c for c in proj.langs if (d / f"{proj.name}_{c}.mp4").is_file()]
-    if separate:
+    if separate and not has_dubs:
         lines += [
             "### Route A — separate video per language",
             "",
@@ -245,25 +268,37 @@ def _upload_checklist(root: Path, proj) -> list[str]:
         if tracks.is_dir() and any(tracks.glob(f"{proj.name}_*.m4a")):
             lines += ["", f"Standalone audio (reuse or re-edit): `{tracks.relative_to(root)}/`"]
         lines.append("")
-    if multi.is_dir() and (shared_base.is_file() or multitrack_mp4.is_file()):
+    if multi.is_dir() and (has_dubs or shared_base.is_file() or multitrack_mp4.is_file()):
         lines += [
             "### Route B — one video, YouTube multi-language audio tracks",
             "",
         ]
         if shared_base.is_file():
-            lines.append(f"- Upload the shared-timeline base video `{shared_base.name}`")
+            base_srt = d / f"{proj.name}_{base_lang}.srt"
+            srt_note = f" + subtitles `{base_srt.name}`" if base_srt.is_file() else ""
+            lines.append(
+                f"- Upload base video `{shared_base.name}` (original audio: `{base_lang}`){srt_note}"
+                f" with `{base_lang}` cover `{proj.name}_{base_lang}_thumb.jpg`"
+            )
         else:
-            lines.append(f"- Re-run `videoctl tracks {proj.name} --mode shared` to build the base video")
+            lines.append(f"- Re-run `videoctl tracks {proj.name} --mode shared` to build the `{base_lang}` base video")
         for code in proj.langs:
+            if code == base_lang:
+                continue
             track = multi / f"{proj.name}_{code}_track.m4a"
-            srt = multi / f"{proj.name}_{code}.srt"
+            srt = d / f"{proj.name}_{code}.srt"
+            if not srt.is_file():
+                srt = multi / f"{proj.name}_{code}.srt"
             if track.is_file():
-                item = f"- Add {code} audio track `{track.name}`"
+                item = f"- Add {code} audio track `youtube_multitrack/{track.name}`"
                 if srt.is_file():
                     item += f" + subtitles `{srt.name}`"
+                if (d / f"{proj.name}_{code}_thumb.jpg").is_file():
+                    item += f" + cover `{proj.name}_{code}_thumb.jpg`"
                 lines.append(item)
+        if multitrack_mp4.is_file():
+            lines.append(f"- `{multitrack_mp4.name}` is a local single-file backup (do NOT upload to YouTube Dub)")
         lines += [
-            f"- `{multitrack_mp4.name}` (if present) is a single-file backup with all tracks embedded",
             "- Per-language Title/Description/Keywords still come from the sections above",
             "",
         ]

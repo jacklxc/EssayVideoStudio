@@ -140,7 +140,10 @@ class EssayVideoStudioTests(unittest.TestCase):
                 self.assertTrue((proj_dir / "deliverables" / "yt-demo_zh_thumb.jpg").is_file())
                 self.assertEqual(len(thumbs), 1)
 
-                res = youtube.export_tracks(proj_dir, p, mode="both")
+                res = youtube.export_tracks(proj_dir, p, mode="both", include_multitrack=True)
+                self.assertEqual(res["shared"]["base_lang"], "en")
+                self.assertTrue(Path(res["shared"]["shared_video"]).name.endswith("_en.mp4"))
+                self.assertFalse((proj_dir / "deliverables" / "youtube_multitrack" / "yt-demo_shared_zh.mp4").exists())
                 self.assertTrue(Path(res["natural"]["zh"]["m4a"]).is_file())
                 self.assertTrue(Path(res["shared"]["multitrack_video"]).is_file())
                 # Verify multitrack MP4 actually contains 2 audio streams
@@ -158,6 +161,8 @@ class EssayVideoStudioTests(unittest.TestCase):
                 publish_md = (proj_dir / "deliverables" / "publish.md").read_text(encoding="utf-8")
                 self.assertIn("Upload checklist", publish_md)
                 self.assertIn("Route B", publish_md)
+                self.assertIn("yt-demo_en.mp4", publish_md)
+                self.assertIn("yt-demo_zh_track.m4a", publish_md)
 
     def test_social_posts_weighted_limit_and_render(self) -> None:
         from types import SimpleNamespace

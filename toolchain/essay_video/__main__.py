@@ -102,9 +102,17 @@ def verify(p, location=None):
 
 def export(root, p):
     out = root / "deliverables"
+    out.mkdir(parents=True, exist_ok=True)
+    # In shared-timeline (Route B) mode, export only the primary upload video (default: en) to avoid duplicate MP4s.
+    video_langs = (
+        {youtube.primary_upload_lang(p)} if p.timeline_policy == "scene_slot" else set(p.langs)
+    )
     for lang in p.langs:
         name = f"{p.name}_{lang}"
-        for fn in (f"{name}.mp4", f"{name}_thumb.jpg", f"{name}.srt"):
+        files = [f"{name}_thumb.jpg", f"{name}.srt"]
+        if lang in video_langs:
+            files.insert(0, f"{name}.mp4")
+        for fn in files:
             src = (p.lang(lang).segments_dir if fn.endswith(".srt") else p.dir / "video") / fn
             pending = out / f".{fn}.pending"
             shutil.copy2(src, pending)
@@ -280,6 +288,7 @@ def main():
     tr.add_argument("--mode", choices=("natural", "shared", "both"), default="natural")
     tr.add_argument("--lang", nargs="+", choices=project.LANGS, default=None)
     tr.add_argument("--speedup", type=float, default=1.0)
+    tr.add_argument("--multitrack", action="store_true", help="Also mux a single-file *_multitrack.mp4 backup")
     pub = sub.choices["publish"]
     pub.add_argument("--llm", action="store_true", help="调用配置的 LLM 生成描述与关键词")
     pub.add_argument("--force", action="store_true")
@@ -417,7 +426,10 @@ def main():
                     missing = missing_visuals(p)
                     if missing:
                         raise ValueError("等待选图：" + ", ".join(missing))
-                result = youtube.export_tracks(root, p, mode=args.mode, langs=args.lang, speedup=args.speedup)
+                result = youtube.export_tracks(
+                    root, p, mode=args.mode, langs=args.lang, speedup=args.speedup,
+                    include_multitrack=args.multitrack,
+                )
                 print(json.dumps(result, ensure_ascii=False, indent=2))
             elif args.command == "publish":
                 p = media(root)
