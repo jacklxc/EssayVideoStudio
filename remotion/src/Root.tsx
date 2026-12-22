@@ -27,6 +27,8 @@ const DEFAULT_SCENE: EpisodeProps["scenes"][number] = {
     bullets: [],
     chart_title: "",
     chart_bars: [],
+    stats: [],
+    flow_steps: [],
     caption: "Programmatic Motion Graphics",
   },
   bgMode: "solid",
@@ -42,7 +44,7 @@ const DEFAULT_THEME: EpisodeProps["theme"] = {
   text: "#EEF2F7",
   muted: "#94A3B8",
   showSubtitles: true,
-  showProgressBar: true,
+  showProgressBar: false,
 };
 
 export const RemotionRoot: React.FC = () => {

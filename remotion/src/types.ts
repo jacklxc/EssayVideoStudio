@@ -7,6 +7,9 @@ export const CardTypeSchema = z.enum([
   "BulletList",
   "StatChart",
   "ImageBackdrop",
+  "BigNumberCard",
+  "QuadrantChart",
+  "FlowDiagram",
 ]);
 
 export const BgModeSchema = z.enum(["solid", "video_loop", "image"]);
@@ -15,6 +18,37 @@ export const ChartBarSchema = z.object({
   label: z.string(),
   value: z.number(),
   unit: z.string().default(""),
+  highlight: z.boolean().default(false),
+});
+
+export const BigStatItemSchema = z.object({
+  value: z.string(),
+  unit: z.string().default(""),
+  label: z.string(),
+  sublabel: z.string().default(""),
+  highlight: z.boolean().default(false),
+});
+
+export const QuadrantPointSchema = z.object({
+  label: z.string(),
+  x: z.number().min(-1).max(1),
+  y: z.number().min(-1).max(1),
+  note: z.string().default(""),
+  highlight: z.boolean().default(false),
+});
+
+export const QuadrantDataSchema = z.object({
+  x_left: z.string().default(""),
+  x_right: z.string().default(""),
+  y_top: z.string().default(""),
+  y_bottom: z.string().default(""),
+  corners: z.array(z.string()).default([]),
+  points: z.array(QuadrantPointSchema).default([]),
+});
+
+export const FlowStepSchema = z.object({
+  label: z.string(),
+  detail: z.string().default(""),
   highlight: z.boolean().default(false),
 });
 
@@ -45,6 +79,10 @@ export const CardPayloadSchema = z.object({
   bullets: z.array(z.string()).default([]),
   chart_title: z.string().default(""),
   chart_bars: z.array(ChartBarSchema).default([]),
+  stats: z.array(BigStatItemSchema).default([]),
+  quadrant: QuadrantDataSchema.nullable().optional(),
+  flow_steps: z.array(FlowStepSchema).default([]),
+  max_duration_s: z.number().positive().nullable().optional(),
   caption: z.string().default(""),
 });
 

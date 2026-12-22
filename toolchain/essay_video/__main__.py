@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 from pipeline import config as visual_config, fetch, pick, review, t2i
 from pipeline_ml import align, assemble, config, subtitle, thumb, tts, video
 
-from . import archive, assets_lib, audio_mix, ingest, loops, project, qc_gate, remotion_render, social, speech, visuals, youtube
+from . import archive, assets_lib, audio_mix, ingest, loops, project, qc_gate, remotion_render, script_rewrite, social, speech, visuals, youtube
 
 STEPS = ("configure", "fetch", "review", "loops", "tts", "speech", "timeline", "mix", "subtitles", "thumb", "video", "verify", "export")
 DEFAULT = ("review", "loops", "tts", "speech", "timeline", "mix", "subtitles", "thumb", "video", "verify", "export")
@@ -267,7 +267,8 @@ def main():
     new.add_argument("--id")
     new.add_argument("--lang", choices=project.LANGS, default="zh")
     new.add_argument("--translation", action="append", default=[], metavar="LANG=FILE")
-    for command in ("status", "configure", "plan", "pick", "image", "t2i", "thumb", "tracks", "publish", "social", "mix", "qc", "archive"):
+    new.add_argument("--include-title-scene", action="store_true", help="旧行为：把标题作为 s01 口播（默认关闭，避免开头念标题）")
+    for command in ("status", "configure", "plan", "rewrite", "pick", "image", "t2i", "thumb", "tracks", "publish", "social", "mix", "qc", "archive"):
         sub.add_parser(command).add_argument("id")
     memo_p = sub.add_parser("memo", help="老板模式：语音备忘/笔记 → 结构化文稿")
     memo_p.add_argument("--memo", type=Path, default=None, help="语音备忘路径 (.m4a/.mp3/.wav/.ogg)")
@@ -304,7 +305,14 @@ def main():
     th.add_argument("--footer", default="")
     th.add_argument("--size", type=int, default=None, help="主标题字号")
     th.add_argument("--font", default="")
+    th.add_argument("--layout", choices=("classic", "minimal"), default="", help="封面预设（minimal=去杂讯高对比超大字）")
+    th.add_argument("--highlight", default="", help="高亮关键词（撞色显示）")
     th.add_argument("--no-export", action="store_true")
+    rw = sub.choices["rewrite"]
+    rw.add_argument("--lang", choices=project.LANGS, default=None)
+    rw.add_argument("--llm", action="store_true", help="调用配置的 LLM 生成视频脚本改写建议")
+    rw.add_argument("--apply", action="store_true", help="备份原 storyboard 后写入改写文本与首选标题")
+    rw.add_argument("--force", action="store_true")
     tr = sub.choices["tracks"]
     tr.add_argument("--mode", choices=("natural", "shared", "both"), default="natural")
     tr.add_argument("--lang", nargs="+", choices=project.LANGS, default=None)
@@ -315,6 +323,7 @@ def main():
     pub.add_argument("--force", action="store_true")
     soc = sub.choices["social"]
     soc.add_argument("--llm", action="store_true", help="调用配置的 LLM 起草 LinkedIn/X 帖子")
+    soc.add_argument("--mode", choices=("release", "seed"), default="release", help="seed=发视频前纯中文试水温短帖")
     soc.add_argument("--force", action="store_true")
     runner = sub.choices["run"]
     runner.add_argument("--steps", nargs="+", choices=STEPS)
@@ -354,7 +363,10 @@ def main():
                 if not sep or lang not in project.LANGS or lang == args.lang or lang in translations:
                     raise ValueError(f"翻译参数应为 en=文件 或 ja=文件：{item}")
                 translations[lang] = project.input_path(path)
-            print("PROJECT", project.initialize(project.input_path(args.manuscript), args.id, args.lang, translations))
+            print("PROJECT", project.initialize(
+                project.input_path(args.manuscript), args.id, args.lang, translations,
+                include_title_scene=args.include_title_scene,
+            ))
             return
         if args.command == "library":
             print(json.dumps(visuals.list_library(), ensure_ascii=False, indent=2))
@@ -411,6 +423,12 @@ def main():
             elif args.command == "plan":
                 project.enrich(root, args.languages)
                 project.compile_plan(root)
+            elif args.command == "rewrite":
+                result = script_rewrite.rewrite_project(
+                    root, lang=args.lang, use_llm=args.llm,
+                    apply_to_storyboard=args.apply, force=args.force,
+                )
+                print(json.dumps(result, ensure_ascii=False, indent=2))
             elif args.command == "pick":
                 for choice in args.choices:
                     scene, sep, files = choice.partition("=")
@@ -439,6 +457,7 @@ def main():
                     root, p, args.lang,
                     background=args.bg, title=args.title, kicker=args.kicker,
                     footer=args.footer, title_size=args.size, font=args.font,
+                    layout=args.layout, highlight=args.highlight,
                     export_to_deliverables=not args.no_export,
                 )
             elif args.command == "tracks":
@@ -458,7 +477,7 @@ def main():
                 print(json.dumps(result, ensure_ascii=False, indent=2))
             elif args.command == "social":
                 p = media(root)
-                result = social.build_social(root, p, use_llm=args.llm, force=args.force)
+                result = social.build_social(root, p, use_llm=args.llm, force=args.force, mode=args.mode)
                 print(json.dumps(result, ensure_ascii=False, indent=2))
             elif args.command == "loops":
                 res = loops.generate_episode_loops(

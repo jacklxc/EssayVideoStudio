@@ -293,20 +293,47 @@ export const BackdropLayer: React.FC<{
   );
 };
 
+// Compute staggered beat frame spacing so items reveal progressively across the
+// scene (keeping the first 30s visually alive every ~3-4s while ensuring all
+// items settle before the scene ends).
+function beatStepFrames(durationInFrames: number, itemCount: number, fps: number): number {
+  if (itemCount <= 1) return Math.max(1, fps);
+  const usable = Math.max(fps, Math.floor(durationInFrames * 0.68));
+  const raw = Math.floor(usable / itemCount);
+  const minStep = Math.round(fps * 0.6);
+  const maxStep = Math.round(fps * 4.5);
+  return Math.max(minStep, Math.min(maxStep, raw));
+}
+
 export const TitleCard: React.FC<{ scene: SceneProps; theme: ThemeProps }> = ({
   scene,
   theme,
 }) => {
   const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
+  const { durationInFrames, fps } = useVideoConfig();
   const enter = spring({ frame, fps, config: { damping: 18, stiffness: 120 } });
   const translateY = interpolate(enter, [0, 1], [18, 0]);
   const titleText = scene.card.headline || scene.card.quote;
+  // Auto-fade long TitleCards (default 4.0s) so an English/title card never squats over a 30s intro
+  const maxSec = scene.card.max_duration_s ?? (scene.bgMode === "solid" ? null : 4.0);
+  let exitOpacity = 1;
+  if (maxSec && durationInFrames > Math.round(maxSec * fps)) {
+    const fadeStart = Math.max(Math.round(fps * 0.6), Math.round((maxSec - 0.5) * fps));
+    const fadeEnd = Math.round(maxSec * fps);
+    exitOpacity = interpolate(frame, [fadeStart, fadeEnd], [1, 0], {
+      extrapolateLeft: "clamp",
+      extrapolateRight: "clamp",
+    });
+  }
+  const barWidth = interpolate(frame, [0, Math.round(fps * 0.8)], [0, 72], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+  });
 
   return (
     <div
       style={{
-        opacity: enter,
+        opacity: enter * exitOpacity,
         transform: `translateY(${translateY}px)`,
         display: "flex",
         flexDirection: "column",
@@ -328,7 +355,7 @@ export const TitleCard: React.FC<{ scene: SceneProps; theme: ThemeProps }> = ({
         >
           <span
             style={{
-              width: 36,
+              width: barWidth,
               height: 4,
               backgroundColor: theme.accent,
               borderRadius: 2,
@@ -408,62 +435,95 @@ export const TwoColumnCompare: React.FC<{
   theme: ThemeProps;
 }> = ({ scene, theme }) => {
   const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
+  const { durationInFrames, fps } = useVideoConfig();
   const enter = spring({ frame, fps, config: { damping: 20, stiffness: 120 } });
+  const leftItems = (scene.card.left_items ?? []).slice(0, 4);
+  const rightItems = (scene.card.right_items ?? []).slice(0, 4);
+  const totalItems = Math.max(1, leftItems.length + rightItems.length);
+  const step = beatStepFrames(durationInFrames, totalItems, fps);
+  const rightDelay = Math.min(Math.round(fps * 1.2), Math.floor(step * Math.max(1, leftItems.length * 0.6)));
+  const activeGlobalIdx = Math.min(totalItems - 1, Math.floor(frame / step));
 
   return (
     <div style={{ opacity: enter, display: "flex", flexDirection: "column", gap: 20 }}>
       {scene.card.headline && (
         <div style={{ color: theme.text, fontSize: 36, fontWeight: 800 }}>
-          {scene.card.headline}
+          {renderHighlightedText(scene.card.headline, scene.card.highlight_terms, theme.accent)}
         </div>
       )}
       <div style={{ display: "flex", gap: 24, width: "100%" }}>
         {[
           {
             title: scene.card.left_title,
-            items: scene.card.left_items,
+            items: leftItems,
             accent: theme.muted,
+            baseDelay: 0,
+            indexOffset: 0,
           },
           {
             title: scene.card.right_title,
-            items: scene.card.right_items,
+            items: rightItems,
             accent: theme.accent,
+            baseDelay: rightDelay,
+            indexOffset: leftItems.length,
           },
-        ].map((col, ci) => (
-          <div
-            key={ci}
-            style={{
-              flex: 1,
-              backgroundColor: "rgba(19, 25, 36, 0.86)",
-              border: `1px solid ${ci === 1 ? theme.accent : "rgba(255,255,255,0.12)"}`,
-              borderRadius: 14,
-              padding: "22px 24px",
-              display: "flex",
-              flexDirection: "column",
-              gap: 12,
-            }}
-          >
-            <div style={{ color: col.accent, fontSize: 24, fontWeight: 700 }}>
-              {col.title}
-            </div>
-            {col.items.slice(0, 4).map((item, idx) => (
-              <div
-                key={idx}
-                style={{
-                  color: theme.text,
-                  fontSize: 23,
-                  lineHeight: 1.4,
-                  display: "flex",
-                  gap: 10,
-                }}
-              >
-                <span style={{ color: col.accent }}>•</span>
-                <span>{item}</span>
+        ].map((col, ci) => {
+          const colEnter = spring({
+            frame: Math.max(0, frame - col.baseDelay),
+            fps,
+            config: { damping: 20, stiffness: 120 },
+          });
+          return (
+            <div
+              key={ci}
+              style={{
+                flex: 1,
+                opacity: colEnter,
+                transform: `translateY(${interpolate(colEnter, [0, 1], [16, 0])}px)`,
+                backgroundColor: "rgba(19, 25, 36, 0.9)",
+                border: `1.5px solid ${ci === 1 ? theme.accent : "rgba(255,255,255,0.14)"}`,
+                borderRadius: 14,
+                padding: "22px 24px",
+                display: "flex",
+                flexDirection: "column",
+                gap: 12,
+              }}
+            >
+              <div style={{ color: col.accent, fontSize: 25, fontWeight: 800 }}>
+                {col.title}
               </div>
-            ))}
-          </div>
-        ))}
+              {col.items.map((item, idx) => {
+                const gIdx = col.indexOffset + idx;
+                const itemReveal = spring({
+                  frame: Math.max(0, frame - gIdx * step),
+                  fps,
+                  config: { damping: 20, stiffness: 140 },
+                });
+                const isActive = gIdx === activeGlobalIdx;
+                return (
+                  <div
+                    key={idx}
+                    style={{
+                      opacity: itemReveal,
+                      transform: `translateX(${interpolate(itemReveal, [0, 1], [-10, 0])}px)`,
+                      color: theme.text,
+                      fontSize: 23,
+                      lineHeight: 1.4,
+                      display: "flex",
+                      gap: 10,
+                      padding: "6px 8px",
+                      borderRadius: 6,
+                      backgroundColor: isActive ? "rgba(245, 166, 35, 0.12)" : "transparent",
+                    }}
+                  >
+                    <span style={{ color: col.accent, fontWeight: 800 }}>•</span>
+                    <span>{renderHighlightedText(item, scene.card.highlight_terms, theme.accent)}</span>
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })}
       </div>
     </div>
   );
@@ -476,30 +536,35 @@ export const BulletList: React.FC<{ scene: SceneProps; theme: ThemeProps }> = ({
   const frame = useCurrentFrame();
   const { durationInFrames, fps } = useVideoConfig();
   const items = (scene.card.bullets ?? []).slice(0, 4);
-  const step = Math.max(12, Math.floor(durationInFrames / Math.max(2, items.length + 1)));
+  const step = beatStepFrames(durationInFrames, Math.max(1, items.length), fps);
+  const activeIdx = Math.min(Math.max(0, items.length - 1), Math.floor(frame / step));
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
       {(scene.card.headline || scene.card.kicker) && (
         <div style={{ color: theme.text, fontSize: 38, fontWeight: 800 }}>
-          {scene.card.headline || scene.card.kicker}
+          {renderHighlightedText(scene.card.headline || scene.card.kicker, scene.card.highlight_terms, theme.accent)}
         </div>
       )}
       <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
         {items.map((item, idx) => {
           const itemReveal = spring({
-            frame: Math.max(0, frame - idx * Math.min(step, 18)),
+            frame: Math.max(0, frame - idx * step),
             fps,
             config: { damping: 20, stiffness: 140 },
           });
+          const isActive = idx === activeIdx;
           return (
             <div
               key={idx}
               style={{
                 opacity: itemReveal,
-                transform: `translateX(${interpolate(itemReveal, [0, 1], [-14, 0])}px)`,
-                backgroundColor: "rgba(19, 25, 36, 0.85)",
-                borderLeft: `4px solid ${theme.accent}`,
+                transform: `translateX(${interpolate(itemReveal, [0, 1], [-16, 0])}px)`,
+                backgroundColor: isActive
+                  ? "rgba(29, 39, 56, 0.96)"
+                  : "rgba(19, 25, 36, 0.84)",
+                border: `1px solid ${isActive ? theme.accent : "rgba(255,255,255,0.08)"}`,
+                borderLeft: `5px solid ${theme.accent}`,
                 borderRadius: 10,
                 padding: "14px 20px",
                 color: theme.text,
@@ -521,42 +586,50 @@ export const StatChart: React.FC<{ scene: SceneProps; theme: ThemeProps }> = ({
   theme,
 }) => {
   const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
+  const { durationInFrames, fps } = useVideoConfig();
   const bars = (scene.card.chart_bars ?? []).slice(0, 6);
   const maxVal = Math.max(1, ...bars.map((b) => Math.abs(b.value)));
-  const grow = spring({ frame, fps, config: { damping: 18, stiffness: 90 } });
+  const step = beatStepFrames(durationInFrames, Math.max(1, bars.length), fps);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
       {(scene.card.chart_title || scene.card.headline) && (
         <div style={{ color: theme.text, fontSize: 34, fontWeight: 800 }}>
-          {scene.card.chart_title || scene.card.headline}
+          {renderHighlightedText(scene.card.chart_title || scene.card.headline, scene.card.highlight_terms, theme.accent)}
         </div>
       )}
-      <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
         {bars.map((bar, idx) => {
+          const grow = spring({
+            frame: Math.max(0, frame - idx * step),
+            fps,
+            config: { damping: 18, stiffness: 90 },
+          });
           const pct = Math.min(100, (Math.abs(bar.value) / maxVal) * 100 * grow);
+          const shownVal = Number.isInteger(bar.value)
+            ? Math.round(bar.value * grow)
+            : (bar.value * grow).toFixed(1);
           return (
-            <div key={idx} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <div key={idx} style={{ display: "flex", flexDirection: "column", gap: 6, opacity: grow }}>
               <div
                 style={{
                   display: "flex",
                   justifyContent: "space-between",
-                  fontSize: 22,
+                  fontSize: 23,
                   color: bar.highlight ? theme.accent : theme.text,
-                  fontWeight: bar.highlight ? 700 : 500,
+                  fontWeight: bar.highlight ? 800 : 500,
                 }}
               >
                 <span>{bar.label}</span>
                 <span>
-                  {bar.value}
+                  {shownVal}
                   {bar.unit ? ` ${bar.unit}` : ""}
                 </span>
               </div>
               <div
                 style={{
-                  height: 16,
-                  borderRadius: 8,
+                  height: 18,
+                  borderRadius: 9,
                   backgroundColor: "rgba(255,255,255,0.1)",
                   overflow: "hidden",
                 }}
@@ -565,12 +638,304 @@ export const StatChart: React.FC<{ scene: SceneProps; theme: ThemeProps }> = ({
                   style={{
                     width: `${pct}%`,
                     height: "100%",
-                    borderRadius: 8,
+                    borderRadius: 9,
                     backgroundColor: bar.highlight ? theme.accent : "#5B8DEF",
                   }}
                 />
               </div>
             </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
+export const BigNumberCard: React.FC<{ scene: SceneProps; theme: ThemeProps }> = ({
+  scene,
+  theme,
+}) => {
+  const frame = useCurrentFrame();
+  const { durationInFrames, fps } = useVideoConfig();
+  const stats = (scene.card.stats ?? []).slice(0, 3);
+  const step = beatStepFrames(durationInFrames, Math.max(1, stats.length), fps);
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 26, width: "100%" }}>
+      {(scene.card.headline || scene.card.kicker) && (
+        <div style={{ color: theme.text, fontSize: 38, fontWeight: 800 }}>
+          {renderHighlightedText(scene.card.headline || scene.card.kicker, scene.card.highlight_terms, theme.accent)}
+        </div>
+      )}
+      <div style={{ display: "flex", gap: 24, width: "100%", alignItems: "stretch" }}>
+        {stats.map((item, idx) => {
+          const reveal = spring({
+            frame: Math.max(0, frame - idx * step),
+            fps,
+            config: { damping: 16, stiffness: 120 },
+          });
+          const scale = interpolate(reveal, [0, 1], [0.88, 1]);
+          return (
+            <div
+              key={idx}
+              style={{
+                flex: 1,
+                opacity: reveal,
+                transform: `scale(${scale})`,
+                backgroundColor: item.highlight
+                  ? "rgba(245, 166, 35, 0.14)"
+                  : "rgba(19, 25, 36, 0.9)",
+                border: `2px solid ${item.highlight ? theme.accent : "rgba(255,255,255,0.14)"}`,
+                borderRadius: 16,
+                padding: "28px 24px",
+                display: "flex",
+                flexDirection: "column",
+                justifyContent: "center",
+                gap: 10,
+                textAlign: "center",
+              }}
+            >
+              <div
+                style={{
+                  color: item.highlight ? theme.accent : theme.text,
+                  fontSize: stats.length >= 3 ? 64 : 82,
+                  fontWeight: 900,
+                  lineHeight: 1.05,
+                }}
+              >
+                {item.value}
+                {item.unit && (
+                  <span style={{ fontSize: 28, fontWeight: 700, marginLeft: 6, opacity: 0.9 }}>
+                    {item.unit}
+                  </span>
+                )}
+              </div>
+              <div style={{ color: theme.text, fontSize: 26, fontWeight: 700 }}>
+                {item.label}
+              </div>
+              {item.sublabel && (
+                <div style={{ color: theme.muted, fontSize: 20, lineHeight: 1.35 }}>
+                  {item.sublabel}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {scene.card.caption && (
+        <div style={{ color: theme.muted, fontSize: 22 }}>{scene.card.caption}</div>
+      )}
+    </div>
+  );
+};
+
+export const QuadrantChart: React.FC<{ scene: SceneProps; theme: ThemeProps }> = ({
+  scene,
+  theme,
+}) => {
+  const frame = useCurrentFrame();
+  const { durationInFrames, fps } = useVideoConfig();
+  const q = scene.card.quadrant;
+  if (!q) return null;
+  const points = (q.points ?? []).slice(0, 6);
+  const step = beatStepFrames(durationInFrames, Math.max(1, points.length), fps);
+  const axisProgress = spring({ frame, fps, config: { damping: 20, stiffness: 100 } });
+  const boxW = 860;
+  const boxH = 340;
+  const cx = boxW / 2;
+  const cy = boxH / 2;
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 14, width: "100%", alignItems: "center" }}>
+      {(scene.card.chart_title || scene.card.headline) && (
+        <div style={{ color: theme.text, fontSize: 34, fontWeight: 800, alignSelf: "flex-start" }}>
+          {renderHighlightedText(scene.card.chart_title || scene.card.headline, scene.card.highlight_terms, theme.accent)}
+        </div>
+      )}
+      <div style={{ position: "relative", width: boxW, height: boxH }}>
+        <svg width={boxW} height={boxH} style={{ display: "block" }}>
+          <rect
+            x={2}
+            y={2}
+            width={boxW - 4}
+            height={boxH - 4}
+            rx={14}
+            fill="rgba(19, 25, 36, 0.88)"
+            stroke="rgba(255,255,255,0.12)"
+            strokeWidth={2}
+          />
+          <line
+            x1={cx}
+            y1={cy - (cy - 18) * axisProgress}
+            x2={cx}
+            y2={cy + (cy - 18) * axisProgress}
+            stroke="rgba(255,255,255,0.28)"
+            strokeWidth={2}
+            strokeDasharray="6 6"
+          />
+          <line
+            x1={cx - (cx - 24) * axisProgress}
+            y1={cy}
+            x2={cx + (cx - 24) * axisProgress}
+            y2={cy}
+            stroke="rgba(255,255,255,0.28)"
+            strokeWidth={2}
+            strokeDasharray="6 6"
+          />
+        </svg>
+        {/* Axis labels */}
+        {q.y_top && (
+          <div style={{ position: "absolute", top: 8, left: 0, right: 0, textAlign: "center", color: theme.muted, fontSize: 18, fontWeight: 700 }}>
+            ↑ {q.y_top}
+          </div>
+        )}
+        {q.y_bottom && (
+          <div style={{ position: "absolute", bottom: 8, left: 0, right: 0, textAlign: "center", color: theme.muted, fontSize: 18, fontWeight: 700 }}>
+            ↓ {q.y_bottom}
+          </div>
+        )}
+        {q.x_left && (
+          <div style={{ position: "absolute", left: 14, top: cy - 12, color: theme.muted, fontSize: 18, fontWeight: 700 }}>
+            ← {q.x_left}
+          </div>
+        )}
+        {q.x_right && (
+          <div style={{ position: "absolute", right: 14, top: cy - 12, color: theme.muted, fontSize: 18, fontWeight: 700 }}>
+            {q.x_right} →
+          </div>
+        )}
+        {/* Optional corner labels: TL, TR, BL, BR */}
+        {q.corners && q.corners.length === 4 && (
+          <>
+            <div style={{ position: "absolute", top: 14, left: 18, color: "rgba(148,163,184,0.7)", fontSize: 16 }}>{q.corners[0]}</div>
+            <div style={{ position: "absolute", top: 14, right: 18, color: "rgba(245,166,35,0.85)", fontSize: 16, fontWeight: 700 }}>{q.corners[1]}</div>
+            <div style={{ position: "absolute", bottom: 14, left: 18, color: "rgba(148,163,184,0.7)", fontSize: 16 }}>{q.corners[2]}</div>
+            <div style={{ position: "absolute", bottom: 14, right: 18, color: "rgba(148,163,184,0.7)", fontSize: 16 }}>{q.corners[3]}</div>
+          </>
+        )}
+        {/* Data points revealed sequentially */}
+        {points.map((pt, idx) => {
+          const reveal = spring({
+            frame: Math.max(0, frame - Math.round(fps * 0.4) - idx * step),
+            fps,
+            config: { damping: 14, stiffness: 150 },
+          });
+          const px = cx + pt.x * (cx - 110);
+          const py = cy - pt.y * (cy - 68);
+          const color = pt.highlight ? theme.accent : "#5B8DEF";
+          return (
+            <div
+              key={idx}
+              style={{
+                position: "absolute",
+                left: px,
+                top: py,
+                transform: `translate(-50%, -50%) scale(${reveal})`,
+                opacity: reveal,
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                gap: 4,
+              }}
+            >
+              <div
+                style={{
+                  padding: "6px 14px",
+                  borderRadius: 999,
+                  backgroundColor: pt.highlight ? theme.accent : "#1F2A3E",
+                  border: `2px solid ${color}`,
+                  color: pt.highlight ? "#0B0E14" : theme.text,
+                  fontSize: 20,
+                  fontWeight: 800,
+                  whiteSpace: "nowrap",
+                  boxShadow: pt.highlight ? "0 0 18px rgba(245,166,35,0.45)" : "none",
+                }}
+              >
+                {pt.label}
+              </div>
+              {pt.note && (
+                <div style={{ color: theme.muted, fontSize: 15, whiteSpace: "nowrap" }}>
+                  {pt.note}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
+export const FlowDiagram: React.FC<{ scene: SceneProps; theme: ThemeProps }> = ({
+  scene,
+  theme,
+}) => {
+  const frame = useCurrentFrame();
+  const { durationInFrames, fps } = useVideoConfig();
+  const steps = (scene.card.flow_steps ?? []).slice(0, 5);
+  const stepDur = beatStepFrames(durationInFrames, Math.max(1, steps.length), fps);
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 26, width: "100%" }}>
+      {(scene.card.headline || scene.card.kicker) && (
+        <div style={{ color: theme.text, fontSize: 36, fontWeight: 800 }}>
+          {renderHighlightedText(scene.card.headline || scene.card.kicker, scene.card.highlight_terms, theme.accent)}
+        </div>
+      )}
+      <div style={{ display: "flex", alignItems: "center", gap: 10, width: "100%" }}>
+        {steps.map((node, idx) => {
+          const reveal = spring({
+            frame: Math.max(0, frame - idx * stepDur),
+            fps,
+            config: { damping: 18, stiffness: 130 },
+          });
+          return (
+            <React.Fragment key={idx}>
+              <div
+                style={{
+                  flex: 1,
+                  opacity: reveal,
+                  transform: `translateY(${interpolate(reveal, [0, 1], [16, 0])}px)`,
+                  backgroundColor: node.highlight
+                    ? "rgba(245, 166, 35, 0.16)"
+                    : "rgba(19, 25, 36, 0.9)",
+                  border: `2px solid ${node.highlight ? theme.accent : "rgba(255,255,255,0.16)"}`,
+                  borderRadius: 14,
+                  padding: "20px 14px",
+                  textAlign: "center",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 8,
+                  minHeight: 120,
+                  justifyContent: "center",
+                }}
+              >
+                <div style={{ color: node.highlight ? theme.accent : theme.muted, fontSize: 16, fontWeight: 800 }}>
+                  {String(idx + 1).padStart(2, "0")}
+                </div>
+                <div style={{ color: theme.text, fontSize: 24, fontWeight: 800, lineHeight: 1.25 }}>
+                  {node.label}
+                </div>
+                {node.detail && (
+                  <div style={{ color: theme.muted, fontSize: 17, lineHeight: 1.35 }}>
+                    {node.detail}
+                  </div>
+                )}
+              </div>
+              {idx < steps.length - 1 && (
+                <div
+                  style={{
+                    opacity: reveal,
+                    color: theme.accent,
+                    fontSize: 30,
+                    fontWeight: 900,
+                    flexShrink: 0,
+                  }}
+                >
+                  →
+                </div>
+              )}
+            </React.Fragment>
           );
         })}
       </div>
@@ -718,6 +1083,9 @@ export const SceneRenderer: React.FC<{
   else if (scene.cardType === "TwoColumnCompare") CardComponent = TwoColumnCompare;
   else if (scene.cardType === "BulletList") CardComponent = BulletList;
   else if (scene.cardType === "StatChart") CardComponent = StatChart;
+  else if (scene.cardType === "BigNumberCard") CardComponent = BigNumberCard;
+  else if (scene.cardType === "QuadrantChart") CardComponent = QuadrantChart;
+  else if (scene.cardType === "FlowDiagram") CardComponent = FlowDiagram;
   else if (scene.cardType === "ImageBackdrop") CardComponent = ImageBackdrop;
 
   return (

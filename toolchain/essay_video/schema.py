@@ -15,8 +15,21 @@ CardType = Literal[
     "BulletList",
     "StatChart",
     "ImageBackdrop",
+    "BigNumberCard",
+    "QuadrantChart",
+    "FlowDiagram",
 ]
 BgMode = Literal["solid", "video_loop", "image"]
+
+# Card types that render structured visual/infographic motion automatically
+INFOGRAPHIC_CARD_TYPES = {
+    "TwoColumnCompare",
+    "BulletList",
+    "StatChart",
+    "BigNumberCard",
+    "QuadrantChart",
+    "FlowDiagram",
+}
 
 # Physical anti-overflow limits (per card, per Gemini 4 Neon architecture spec)
 CARD_LIMITS: dict[str, dict[str, int]] = {
@@ -71,6 +84,45 @@ class ChartBar(BaseModel):
     highlight: bool = False
 
 
+class BigStatItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    value: str = Field(..., min_length=1, max_length=16)
+    unit: str = Field(default="", max_length=16)
+    label: str = Field(..., min_length=1, max_length=32)
+    sublabel: str = Field(default="", max_length=48)
+    highlight: bool = False
+
+
+class QuadrantPoint(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    label: str = Field(..., min_length=1, max_length=32)
+    x: float = Field(..., ge=-1.0, le=1.0)
+    y: float = Field(..., ge=-1.0, le=1.0)
+    note: str = Field(default="", max_length=48)
+    highlight: bool = False
+
+
+class QuadrantData(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    x_left: str = Field(default="", max_length=24)
+    x_right: str = Field(default="", max_length=24)
+    y_top: str = Field(default="", max_length=24)
+    y_bottom: str = Field(default="", max_length=24)
+    corners: list[str] = Field(default_factory=list)
+    points: list[QuadrantPoint] = Field(default_factory=list)
+
+
+class FlowStep(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    label: str = Field(..., min_length=1, max_length=28)
+    detail: str = Field(default="", max_length=48)
+    highlight: bool = False
+
+
 class LocalizedCardContent(BaseModel):
     """Per-language display payload for a single Remotion scene card."""
 
@@ -88,6 +140,10 @@ class LocalizedCardContent(BaseModel):
     bullets: list[str] = Field(default_factory=list)
     chart_title: str = ""
     chart_bars: list[ChartBar] = Field(default_factory=list)
+    stats: list[BigStatItem] = Field(default_factory=list)
+    quadrant: QuadrantData | None = None
+    flow_steps: list[FlowStep] = Field(default_factory=list)
+    max_duration_s: float | None = None
     caption: str = ""
 
 
@@ -164,6 +220,19 @@ def validate_card_budgets(
                         violations.append(
                             f"{sc.id}/{lang} {col_name} item {used} > limit {cap}: {item[:30]!r}"
                         )
+            if len(c.stats) > 3:
+                violations.append(f"{sc.id}/{lang} stats count {len(c.stats)} > 3")
+            if len(c.flow_steps) > 5:
+                violations.append(f"{sc.id}/{lang} flow_steps count {len(c.flow_steps)} > 5")
+            if c.quadrant is not None:
+                if len(c.quadrant.corners) not in (0, 4):
+                    violations.append(
+                        f"{sc.id}/{lang} quadrant.corners must have 0 or 4 items"
+                    )
+                if len(c.quadrant.points) > 6:
+                    violations.append(
+                        f"{sc.id}/{lang} quadrant.points count {len(c.quadrant.points)} > 6"
+                    )
     if strict and violations:
         raise ValueError("Card overflow violations:\n  " + "\n  ".join(violations))
     return violations
@@ -218,7 +287,7 @@ def scene_content_hash(
     """Deterministic 12-char SHA256 cache key for per-scene Remotion rendering."""
     blob = json.dumps(
         {
-            "v": 1,
+            "v": 2,
             "scene_id": scene_id,
             "lang": lang,
             "duration_frames": duration_frames,

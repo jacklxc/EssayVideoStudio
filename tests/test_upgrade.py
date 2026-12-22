@@ -174,7 +174,7 @@ class EssayVideoUpgradeTests(unittest.TestCase):
                 encoding="utf-8",
             )
             zh_md = root / "zh.md"
-            zh_md.write_text("# Remotion 测试\n\n第一句反直觉钩子。\n", encoding="utf-8")
+            zh_md.write_text("# Remotion 测试\n\n第一句反直觉钩子。\n\n第二句展开论点。\n", encoding="utf-8")
 
             with patch.object(project, "ROOT", root):
                 proj_dir = project.initialize(zh_md, "remotion-demo", "zh", {})
@@ -243,8 +243,8 @@ class EssayVideoUpgradeTests(unittest.TestCase):
             )
             zh_md = root / "zh.md"
             ja_md = root / "ja.md"
-            zh_md.write_text("# 标题\n\n第一句。\n", encoding="utf-8")
-            ja_md.write_text("# タイトル\n\n最初の文。\n", encoding="utf-8")
+            zh_md.write_text("# 标题\n\n第一句开场钩子。\n\n第二句正文。\n", encoding="utf-8")
+            ja_md.write_text("# タイトル\n\n最初のフック。\n\n二つ目の文。\n", encoding="utf-8")
 
             with patch.object(project, "ROOT", root):
                 proj_dir = project.initialize(zh_md, "spd-demo", "zh", {"ja": ja_md})
