@@ -19,32 +19,67 @@ W, H = 1280, 720
 # 字体按语言选（跨 Linux 与 macOS 自动探测，防止方块乱码）
 FONT_CANDIDATES = {
     "zh": [
-        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+        str(Path.home() / ".local/share/fonts/NotoSansSC-VF.ttf"),
+        "/mnt/c/Windows/Fonts/NotoSansSC-VF.ttf",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Black.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/mnt/c/Windows/Fonts/msyhbd.ttc",
         "/System/Library/Fonts/PingFang.ttc",
         "/System/Library/Fonts/STHeiti Medium.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
         "/Library/Fonts/Arial Unicode.ttf",
     ],
     "ja": [
-        "/usr/share/fonts/truetype/fonts-japanese-gothic.ttf",
+        str(Path.home() / ".local/share/fonts/NotoSansJP-VF.ttf"),
+        "/mnt/c/Windows/Fonts/NotoSansJP-VF.ttf",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Black.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/mnt/c/Windows/Fonts/YuGothB.ttc",
         "/System/Library/Fonts/ヒラギノ角ゴシック W6.ttc",
         "/System/Library/Fonts/Hiragino Sans GB.ttc",
         "/System/Library/Fonts/PingFang.ttc",
+        "/usr/share/fonts/truetype/fonts-japanese-gothic.ttf",
         "/Library/Fonts/Arial Unicode.ttf",
     ],
     "ko": [
-        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
         "/System/Library/Fonts/AppleSDGothicNeo.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
         "/Library/Fonts/Arial Unicode.ttf",
     ],
 }
 LATIN_CANDIDATES = [
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    str(Path.home() / ".local/share/fonts/segoeuib.ttf"),
+    "/mnt/c/Windows/Fonts/segoeuib.ttf",
     "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
     "/System/Library/Fonts/Helvetica.ttc",
     "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
 ]
+
+
+def _load_font(font_path: str, size: int, weight: int = 700):
+    """Load a static or variable font, setting the Weight axis when available."""
+    from PIL import ImageFont
+    font = ImageFont.truetype(font_path, size)
+    try:
+        axes = font.get_variation_axes()
+        if axes:
+            vals = []
+            for ax in axes:
+                name = ax.get("name", b"").decode("utf-8", errors="ignore").lower()
+                if "weight" in name or name == "wght":
+                    lo = ax.get("minimum", 100)
+                    hi = ax.get("maximum", 900)
+                    vals.append(max(lo, min(hi, weight)))
+                else:
+                    vals.append(ax.get("default", 0))
+            font.set_variation_by_axes(vals)
+    except Exception:
+        pass
+    return font
 
 
 def _pick_font(code: str, configured: str | None = None) -> str:
@@ -141,10 +176,11 @@ def build(proj: Project, langs: list[str] | None = None) -> dict:
             if char_len > 10:
                 print(f"[thumb {code}] WARN: minimal 封面建议 4-8 个大字，当前 {char_len} 字")
         default_size = 112 if is_minimal else 84
+        title_weight = int(cfg.get("title_weight", 900 if is_minimal else 700))
         tsize = int(cfg.get("title_size", default_size))
-        f_title = ImageFont.truetype(font_path, tsize)
-        f_kick = ImageFont.truetype(font_path, 30)
-        f_foot = ImageFont.truetype(font_path, 24)
+        f_title = _load_font(font_path, tsize, weight=title_weight)
+        f_kick = _load_font(font_path, 30, weight=600)
+        f_foot = _load_font(font_path, 24, weight=500)
 
         d = ImageDraw.Draw(img)
         margin = 72 if is_minimal else 78
@@ -152,7 +188,7 @@ def build(proj: Project, langs: list[str] | None = None) -> dict:
         lines = _title_lines(title, f_title, max_text_w)
         while len(lines) * int(tsize * 1.22) > H - (120 if is_minimal else 180) and tsize > 26:
             tsize -= 4
-            f_title = ImageFont.truetype(font_path, tsize)
+            f_title = _load_font(font_path, tsize, weight=title_weight)
             lines = _title_lines(title, f_title, max_text_w)
         line_h = int(tsize * (1.18 if is_minimal else 1.22))
         block_h = line_h * len(lines) + (44 if kicker else 0) + (36 if footer else 0)

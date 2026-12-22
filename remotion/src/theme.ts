@@ -1,9 +1,9 @@
 import type { CSSProperties } from "react";
 
 export const FONT_STACKS: Record<"zh" | "en" | "ja", string> = {
-  zh: '"WenQuanYi Zen Hei", "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif',
-  ja: '"TakaoGothic", "Noto Sans CJK JP", "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif',
-  en: '"DejaVu Sans", "Inter", "Helvetica Neue", Arial, sans-serif',
+  zh: '"Noto Sans SC", "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", "WenQuanYi Zen Hei", sans-serif',
+  ja: '"Noto Sans JP", "Noto Sans CJK JP", "Hiragino Kaku Gothic ProN", "Yu Gothic", "TakaoGothic", sans-serif',
+  en: '"Segoe UI", "Inter", "Helvetica Neue", "DejaVu Sans", Arial, sans-serif',
 };
 
 export function safeContainerStyle(
