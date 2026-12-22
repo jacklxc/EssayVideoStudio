@@ -80,7 +80,8 @@ Use this skill for turning voice memos, book notes, or UTF-8 Markdown essays int
 - **TTS & Audio Quality**:
   - Preprocess reference voice clips before cloning: remove leading/trailing room-noise silence, high-pass `< 90 Hz` rumble, apply light FFT denoise (`afftdn`), and normalize loudness to ~`-18 LUFS`. Dirty reference prefixes cause cloned low-frequency wind noise in every pause.
   - Replace em-dashes (`—`/`——`) with commas in narration text to avoid TTS hallucinations.
-  - Use `AILab_Qwen3TTSVoiceClone_Advanced` with `do_sample=True`, `repetition_penalty=1.05`, and a duration-proportional `max_new_tokens` cap (prevents 2048-token / 163.8s runaway loops).
+  - Use `AILab_Qwen3TTSVoiceClone_Advanced` (default) with `do_sample=True`, `repetition_penalty=1.05`, and a duration-proportional `max_new_tokens` cap (prevents 2048-token / 163.8s runaway loops).
+  - For prompt-controlled tone/emotion (no reference audio required), set `tts_node: AILab_Qwen3TTSCustomVoice_Advanced`, `speaker` (`Aiden`/`Dylan`/`Eric`/`Ono_Anna`/`Ryan`/`Serena`/`Sohee`/`Uncle_Fu`/`Vivian`), default `instruct`, and optional per-segment `instructs: {S01_01: "..."}` under `languages.<lang>` in `project.yaml`. Generate in 2–4 sentence semantic segments (~15–25s) so prosody stays natural while leaving enough gaps for `build_scene_slot` trilingual alignment.
   - Never send `x_vector_only=True` on `AILab_Qwen3TTSVoiceClone` when ICL reference text is available; never send `/interrupt` as routine queue cleanup.
   - Always pass `initial_prompt` to `faster-whisper` ASR QC (`speech.py`) so rare proper nouns or historical terms aren't mis-scored as homophones.
   - Protect sentence tails (`speech_end_guard >= 0.25s`, `highpass=f=85`, `afftdn` + guarded silence muting only outside VAD+ASR word boundaries) instead of aggressive `silenceremove` clamping.

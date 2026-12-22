@@ -159,9 +159,13 @@ def make_tts(p, only):
                 raise ValueError(f"未知音段：{item}，格式 en/S01_01")
     else:
         selected = [f"{lang}/{sid}" for lang, sid in absent]
+    from pipeline_ml.comfy import CUSTOM_VOICE_NODES
     for lang in dict.fromkeys(x.split("/")[0] for x in selected):
-        if not p.lang(lang).voice_audio or not p.lang(lang).voice_text:
-            raise ValueError(f"{lang} 缺参考配音或逐字稿，检查 project.yaml 的 voice_audio / voice_text")
+        ls = p.lang(lang)
+        lang_node = getattr(ls, "tts_node", "") or p.tts.get("node", "")
+        is_custom_voice = lang_node in CUSTOM_VOICE_NODES
+        if not is_custom_voice and (not ls.voice_audio or not ls.voice_text):
+            raise ValueError(f"{lang} 缺参考配音或逐字稿，检查 project.yaml 的 voice_audio / voice_text（或切换 tts_node 为 AILab_Qwen3TTSCustomVoice_Advanced）")
         ids = [x.split("/")[1] for x in selected if x.startswith(lang+"/")]
         result = tts.run(p, [lang], ids)
         if result[lang]["fail"]:

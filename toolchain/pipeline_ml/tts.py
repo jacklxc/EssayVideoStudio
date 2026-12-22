@@ -48,7 +48,8 @@ def _concat_parts(parts: list[str], out_wav: str, out_mp3: str, sr: int = 24000)
 
 
 def gen_with_fallback(tts: ComfyTTS, text: str, lang: str, ls, out: Path,
-                      attempts: int = 5, depth: int = 0, seed_offset: int = 0) -> float | None:
+                      attempts: int = 5, depth: int = 0, seed_offset: int = 0,
+                      speaker: str = "", instruct: str = "") -> float | None:
     """生成一段；时长离谱就换 seed/xvec 重试，仍不行就拆半递归。返回时长或 None。"""
     exp = len(text) / ls.rate
     lo, hi = exp * 0.45, exp * 2.4
@@ -56,7 +57,8 @@ def gen_with_fallback(tts: ComfyTTS, text: str, lang: str, ls, out: Path,
         seed = 3301 + seed_offset + att * 173 + depth * 7 + len(text)
         f = tts.generate(text, lang, seed, f"ml_{lang}_{out.stem}_{int(time.time()) % 100000}",
                          ls.voice_audio, ls.voice_text, expected_s=exp,
-                         x_vector_only=False, language=ls.language)
+                         x_vector_only=False, language=ls.language,
+                         speaker=speaker, instruct=instruct)
         if not f:
             print(f"      att{att}: no file", flush=True)
             continue
@@ -77,8 +79,8 @@ def gen_with_fallback(tts: ComfyTTS, text: str, lang: str, ls, out: Path,
     tmp = out.parent / "bak"
     tmp.mkdir(exist_ok=True)
     pa, pb = tmp / f"_{out.stem}a.mp3", tmp / f"_{out.stem}b.mp3"
-    da = gen_with_fallback(tts, a, lang, ls, pa, attempts, depth + 1)
-    db = gen_with_fallback(tts, b, lang, ls, pb, attempts, depth + 1)
+    da = gen_with_fallback(tts, a, lang, ls, pa, attempts, depth + 1, speaker=speaker, instruct=instruct)
+    db = gen_with_fallback(tts, b, lang, ls, pb, attempts, depth + 1, speaker=speaker, instruct=instruct)
     if not da or not db:
         return None
     _concat_parts([str(pa), str(pb)], str(tmp / f"_{out.stem}.wav"), str(out))
@@ -86,14 +88,14 @@ def gen_with_fallback(tts: ComfyTTS, text: str, lang: str, ls, out: Path,
     return dur(out)
 
 
-def _make_comfy_tts(tcfg):
+def _make_comfy_tts(tcfg, *, node_override: str = "", speaker_override: str = "", instruct_override: str = ""):
     return ComfyTTS(
         url=tcfg["url"],
         output_dir=tcfg.get("output_dir"),
         input_dir=tcfg.get("input_dir"),
         model_size=tcfg["model_size"],
         quality=tcfg["quality"],
-        node=tcfg.get("node", "AILab_Qwen3TTSVoiceClone_Advanced"),
+        node=node_override or tcfg.get("node", "AILab_Qwen3TTSVoiceClone_Advanced"),
         precision=tcfg.get("precision", "bf16"),
         attention=tcfg.get("attention", "auto"),
         unload_models=tcfg.get("unload_models", True),
@@ -103,6 +105,8 @@ def _make_comfy_tts(tcfg):
         top_k=tcfg.get("top_k", 50),
         repetition_penalty=tcfg.get("repetition_penalty", 1.05),
         max_new_tokens=tcfg.get("max_new_tokens", 0),
+        speaker=speaker_override or tcfg.get("speaker", "Ryan"),
+        instruct=instruct_override if instruct_override != "" else tcfg.get("instruct", ""),
     )
 
 
@@ -128,10 +132,20 @@ def run(proj: Project, langs: list[str] | None = None, only: list[str] | None = 
     for code in (langs or list(proj.langs)):
         ls = proj.lang(code)
         backend_name = getattr(ls, "tts_backend", "comfy") or "comfy"
-        if backend_name not in backends:
-            backends[backend_name] = (_make_breeze_tts(tcfg) if backend_name == "breeze"
-                                      else _make_comfy_tts(tcfg))
-        tts = backends[backend_name]
+        lang_node = getattr(ls, "tts_node", "") or tcfg.get("node", "AILab_Qwen3TTSVoiceClone_Advanced")
+        cache_key = f"{backend_name}:{lang_node}"
+        if cache_key not in backends:
+            backends[cache_key] = (
+                _make_breeze_tts(tcfg)
+                if backend_name == "breeze"
+                else _make_comfy_tts(
+                    tcfg,
+                    node_override=getattr(ls, "tts_node", ""),
+                    speaker_override=getattr(ls, "speaker", ""),
+                    instruct_override=getattr(ls, "instruct", ""),
+                )
+            )
+        tts = backends[cache_key]
         if backend_name == "breeze":
             if not tts.ensure_server():
                 raise SystemExit(f"Breeze TTS API 不可用: {tts.url}")
@@ -159,9 +173,13 @@ def run(proj: Project, langs: list[str] | None = None, only: list[str] | None = 
                         seed_offset = (int(time.time()) % 100000) + 1009
                 except Exception:
                     pass
+            seg_instruct = (getattr(ls, "instructs", {}) or {}).get(sid) or getattr(ls, "instruct", "") or tcfg.get("instruct", "")
+            seg_speaker = getattr(ls, "speaker", "") or tcfg.get("speaker", "Ryan")
             d = gen_with_fallback(tts, texts[sid], code, ls, pending,
                                   attempts=1 if force_split else 5,
-                                  seed_offset=seed_offset)
+                                  seed_offset=seed_offset,
+                                  speaker=seg_speaker,
+                                  instruct=seg_instruct)
             if d:
                 if dst.exists():
                     shutil.copy2(dst, seg_dir / "bak" / f"{sid}.old{time.time_ns()}.mp3")

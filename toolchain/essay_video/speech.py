@@ -63,6 +63,15 @@ def plan(lang,data):
         db=np.array(data['rms'])[int(np.ceil(lo*20)):int(np.floor(hi*20))]
         noisy=len(db)>0 and float(np.percentile(db,80))>=-60
         if lang=='zh':
+            # Keep sentence tails intact (final_guard/speech_end_guard) while gently
+            # tightening overly sluggish interior pauses (>0.80s -> ~0.52s) so calm
+            # essays stay paced instead of sleepy.
+            if not first and not last and right-left > .80:
+                target_zh = .52
+                keep = max(.10, target_zh - (speech_end_guard + speech_start_guard))
+                if hi-lo-keep >= .12:
+                    edits.append((lo, hi, keep, 'trim_pause'))
+                    continue
             if noisy:
                 edits.append((lo,hi,hi-lo,'mute'))
             continue

@@ -16,8 +16,8 @@ if str(TOOLCHAIN) not in sys.path:
 
 from PIL import Image
 
-from essay_video import project, qc_gate, remotion_render, schema, script_rewrite, social, youtube
-from pipeline_ml import thumb
+from essay_video import project, qc_gate, remotion_render, schema, script_rewrite, social, speech, youtube
+from pipeline_ml import comfy, config as ml_config, thumb
 
 
 class EssayVideoV02Tests(unittest.TestCase):
@@ -300,6 +300,100 @@ class EssayVideoV02Tests(unittest.TestCase):
             self.assertTrue(p.is_file())
             with Image.open(p) as im:
                 self.assertEqual(im.size, (1280, 720))
+
+    def test_custom_voice_workflow_and_per_segment_instruct_config(self) -> None:
+        cv = comfy.ComfyTTS(
+            node="AILab_Qwen3TTSCustomVoice_Advanced",
+            speaker="Ryan",
+            instruct="Calm, curious essayist tone",
+            unload_models=False,
+        )
+        wf = cv.build_workflow(
+            "AI 写代码早就超过我了，为什么连一份周报都写不好？",
+            "zh",
+            42,
+            "ep6_zh_S01_01",
+            max_new_tokens=768,
+            instruct="克制但带点反问和好奇感，像对朋友讲一件反常识的事",
+        )
+        self.assertNotIn("10", wf)
+        self.assertEqual(wf["20"]["class_type"], "AILab_Qwen3TTSCustomVoice_Advanced")
+        inputs = wf["20"]["inputs"]
+        self.assertEqual(inputs["speaker"], "Ryan")
+        self.assertEqual(inputs["language"], "Chinese")
+        self.assertEqual(inputs["max_new_tokens"], 768)
+        self.assertIn("反常识", inputs["instruct"])
+        self.assertTrue(inputs["do_sample"])
+
+        # Unknown speaker fails fast before queueing GPU work
+        with self.assertRaises(ValueError):
+            cv.build_workflow("hi", "en", 1, "bad", speaker="NonExistentSpeaker")
+
+        # VoiceClone workflow stays untouched (keeps LoadAudio node 10)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            voice = root / "assets" / "voices" / "zh_ref.wav"
+            voice.parent.mkdir(parents=True)
+            voice.write_bytes(b"RIFFdemo")
+            with patch.dict("os.environ", {"ESSAY_VIDEO_ROOT": str(root)}):
+                vc = comfy.ComfyTTS(node="AILab_Qwen3TTSVoiceClone_Advanced", unload_models=False)
+                wf_vc = vc.build_workflow("测试", "zh", 7, "p", str(voice), "参考文本")
+            self.assertIn("10", wf_vc)
+            self.assertEqual(wf_vc["20"]["class_type"], "AILab_Qwen3TTSVoiceClone_Advanced")
+
+        # project.yaml parses tts_node / speaker / instruct / instructs
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            yaml_text = (
+                "name: cv-demo\n"
+                "master: zh\n"
+                "languages:\n"
+                "  zh:\n"
+                "    text_dir: plan/text/zh\n"
+                "    tts_node: AILab_Qwen3TTSCustomVoice_Advanced\n"
+                "    speaker: Dylan\n"
+                "    instruct: 沉稳克制\n"
+                "    instructs:\n"
+                "      S01_01: 略带反问与停顿\n"
+                "scenes:\n"
+                "  - {id: s01, segments: {zh: [S01_01]}}\n"
+            )
+            (root / "project.yaml").write_text(yaml_text, encoding="utf-8")
+            p = ml_config.load(root)
+            zh = p.lang("zh")
+            self.assertEqual(zh.tts_node, "AILab_Qwen3TTSCustomVoice_Advanced")
+            self.assertEqual(zh.speaker, "Dylan")
+            self.assertEqual(zh.instruct, "沉稳克制")
+            self.assertEqual(zh.instructs["S01_01"], "略带反问与停顿")
+
+    def test_zh_speech_plan_tightens_long_interior_pauses(self) -> None:
+        # 24kHz -> 20 rms bins per second; total 4.0s with 1.2s silent gap from 1.0 to 2.2s
+        data = {
+            "duration": 4.0,
+            "vad": [[0.2, 1.0], [2.2, 3.6]],
+            "words": [
+                [0.2, 1.0, "第一句", 0.95],
+                [2.2, 3.6, "第二句", 0.95],
+            ],
+            "expected": "第一句第二句",
+            "rms": [-30.0] * 80,
+        }
+        edits = speech.plan("zh", data)
+        self.assertTrue(any(kind == "trim_pause" for _, _, _, kind in edits), edits)
+
+        # Short 0.5s gap must remain untouched (no over-trimming)
+        data_short = {
+            "duration": 3.0,
+            "vad": [[0.2, 1.0], [1.5, 2.6]],
+            "words": [
+                [0.2, 1.0, "第一句", 0.95],
+                [1.5, 2.6, "第二句", 0.95],
+            ],
+            "expected": "第一句第二句",
+            "rms": [-80.0] * 60,
+        }
+        edits_short = speech.plan("zh", data_short)
+        self.assertFalse(any(kind == "trim_pause" for _, _, _, kind in edits_short), edits_short)
 
 
 if __name__ == "__main__":

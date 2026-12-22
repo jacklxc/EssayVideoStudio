@@ -53,6 +53,8 @@ DEFAULTS = {
         "top_k": 50,
         "repetition_penalty": 1.05,
         "max_new_tokens": 0,
+        "speaker": "Ryan",
+        "instruct": "",
     },
     "video": {"width": 1280, "height": 720, "fps": 30, "crf": 18, "preset": "medium",
               "motion": False, "kenburns_zoom": 0.10},
@@ -72,6 +74,10 @@ class LangCfg:
     asr_lang: str = ""
     asr_prompt: str = ""
     tts_backend: str = "comfy"   # comfy (ComfyUI Qwen3 TTS) = DEFAULT for all languages; breeze (Breeze-TTS-2) opt-in only, never default
+    tts_node: str = ""           # optional per-language ComfyUI node override (e.g. AILab_Qwen3TTSCustomVoice_Advanced)
+    speaker: str = ""            # CustomVoice speaker id (Aiden/Dylan/Eric/Ono_Anna/Ryan/Serena/Sohee/Uncle_Fu/Vivian)
+    instruct: str = ""           # default style instruction for CustomVoice
+    instructs: dict[str, str] = field(default_factory=dict)  # per-segment instruct overrides (e.g. S01_01: "...")
 
     def texts(self) -> dict[str, str]:
         out = {}
@@ -152,5 +158,9 @@ def load(path: str | Path) -> Project:
             asr_lang=lc.get("asr_lang", code),
             asr_prompt=lc.get("asr_prompt", ""),
             tts_backend=lc.get("tts_backend", "comfy"),
+            tts_node=str(lc.get("tts_node", "") or ""),
+            speaker=str(lc.get("speaker", "") or ""),
+            instruct=str(lc.get("instruct", "") or ""),
+            instructs={str(k): str(v) for k, v in (lc.get("instructs") or {}).items()},
         )
     return proj
