@@ -1,7 +1,7 @@
 ---
 name: essay-video
 description: Turn a manuscript or existing narration into a single- or multi-language essay video using EssayVideoStudio.
-version: 4.1.0
+version: 4.2.0
 license: MIT
 ---
 
@@ -26,11 +26,12 @@ Use this skill for turning voice memos, book notes, or UTF-8 Markdown essays int
    ```bash
    ./toolchain/videoctl start path/to/essay.md --id YYYYMMDD-slug [--lang zh] [--translation en=en.md] [--translation ja=ja.md]
    ```
-2. **Plan & compile**:
-   - **With an interactive Coding Agent (recommended)**: Read `projects/<id>/plan/storyboard.json`, add missing translations (if needed), write concrete 2–3 word English `queries` and visual `note` per scene, then run `./toolchain/videoctl configure <id>`.
+2. **Script Rewrite & Plan**:
+   - **Rewrite for video retention (`videoctl rewrite`)**: Between `start` and `tts`, convert blog prose to a hook-first spoken script (never repeat the title verbatim in `s01`, curiosity-gap title without `[EP X]`, Pattern Interrupts every 45–60s, clean TTS punctuation). Use `./toolchain/videoctl rewrite <id> --llm [--apply]` (or write `plan/rewrite.json` directly with your Coding Agent). Original `storyboard.json` is backed up to `plan/bak/`.
+   - **With an interactive Coding Agent (recommended)**: Read `projects/<id>/plan/storyboard.json`, add missing translations (if needed), populate `card.content[lang]` for **every** target language (no silent cross-language fallback), write concrete 2–3 word English `queries` and visual `note` per scene, then run `./toolchain/videoctl configure <id>`.
    - **With an external OpenAI-compatible LLM**: Run `./toolchain/videoctl plan <id> --languages zh en ja` (uses `llm:` in `settings.yaml` or `.env`).
-3. **Visuals & Video Loops**:
-   - **Remotion mode (default)**: Scenes with `bg_mode: "solid"` or `"video_loop"` render programmatically via `remotion/` (`TitleCard`, `QuoteCard`, `TwoColumnCompare`, `BulletList`, `StatChart`, `ImageBackdrop`) with SHA-256 per-scene caching. Run `./toolchain/videoctl loops <id>` (or step `loops`) to resolve `assets/loops/` or generate zero-GPU procedural ambient loops (capped at `<= 5` new loops per episode).
+3. **Visuals & Video Loops (Infographic-First)**:
+   - **Remotion mode (default)**: Prefer programmatic infographic cards (`BigNumberCard`, `QuadrantChart`, `FlowDiagram`, `TwoColumnCompare`, `StatChart`, `BulletList`, `QuoteCard`, `TitleCard` with `max_duration_s: 4.0`) with automatic progressive beat reveals every 3–5s and SHA-256 per-scene caching. Keep `video_loop` scenes `<= 30%` of the episode (`<= 5` new loops generated via `./toolchain/videoctl loops <id>`). Keep `show_subtitles: true` and `show_progress_bar: false`.
    - **Image scenes (`bg_mode: "image"` or `renderer: still`)**: Edit `projects/<id>/plan/visuals.yaml` to set `sources: {openverse_stock: true, openverse: false, wikimedia: false}`, run `./toolchain/videoctl run <id> --steps fetch review`, inspect `visuals/candidates/index.html`, and commit picks with `pick` or `image`.
    - **Slot-based loop scenes (`bg_mode: "video_loop"` + `slots`)**: When the ambient loop should occupy only ONE image-slot's time and the rest of the scene is sentence-aligned stills, declare `slots: [{type: "animation"|"image", start, end, queries?, concept?, text?}]` (scene-relative seconds, contiguous, tiling the whole scene) in `plan/storyboard.json`. Slot 0 is the loop; each `image` slot gets one still at `visuals/final/<sid>/slot_NN.jpg`. Source the stills with `python3 toolchain/essay_video/slot_images.py <project_root> [sid ...]` (fetch → vision-score → select), then curate weak slots by eye. `remotion_render.py` builds cross-faded `bgSlots` and falls back to the loop if a still is missing. Full details: `references/slot-images.md`.
 4. **Narrate, Mix, QC, Render & Export**:
@@ -44,9 +45,9 @@ Use this skill for turning voice memos, book notes, or UTF-8 Markdown essays int
 5. **YouTube thumbnails & multi-language audio tracks**:
    - Customize and re-export 1280×720 covers without re-rendering video:
      ```bash
-     ./toolchain/videoctl thumb <id> [--lang zh] [--bg final/s05/01.jpg] [--title "..."] [--kicker "..."] [--size 72]
+     ./toolchain/videoctl thumb <id> [--lang zh] [--layout minimal] [--highlight "关键词"] [--bg final/s05/01.jpg] [--title "..."]
      ```
-     Always visually inspect rendered `_thumb.jpg` files before uploading.
+     Use `--layout minimal` for high-contrast mobile-friendly covers (4–8 big chars, no `kicker`/`footer` clutter). Always visually inspect rendered `_thumb.jpg` files before uploading.
    - Export standalone audio tracks or a scene-synchronized YouTube Multi-Language Audio bundle:
      ```bash
      ./toolchain/videoctl tracks <id> --mode natural   # -> deliverables/audio_tracks/
@@ -56,8 +57,9 @@ Use this skill for turning voice memos, book notes, or UTF-8 Markdown essays int
      - Write `projects/<id>/plan/publish.json` directly (with per-language `title`, `description`, `keywords`) and run `./toolchain/videoctl publish <id>`, or run `./toolchain/videoctl publish <id> --llm` to generate via the configured LLM. Outputs land in `deliverables/publish.md` and `deliverables/publish.json`.
      - `publish.md` ends with a generated **upload checklist**: Route A (separate video per language: mp4 + cover + SRT + that language's metadata) and Route B (one shared-timeline video + per-language audio tracks & SRTs from `youtube_multitrack/`, uploaded via YouTube's multi-language audio feature).
 6. **Promote (LinkedIn / X)**:
-   - Write `projects/<id>/plan/social.json` as `{lang: {linkedin, twitter}}` (agent-drafted or via `./toolchain/videoctl social <id> --llm`), then run `./toolchain/videoctl social <id>`. Outputs: `deliverables/linkedin_post.md` and `deliverables/twitter_post.md`.
-   - House style: localize per language (never translate literally); structure = one-sentence question hook → 2–4 aphoristic first-person reflections on the video's core tension → one "short video essay" line → link appended at posting. No hashtags/emoji by default; AI-generation disclosure stays in the video description.
+   - Pre-video topic test: run `./toolchain/videoctl social <id> --mode seed [--llm]` to generate a link-free 300–500 char LinkedIn post (`deliverables/linkedin_seed.md`) before committing full production time.
+   - Release promotion: write `projects/<id>/plan/social.json` as `{lang: {linkedin, first_comment, twitter}}` (agent-drafted or via `./toolchain/videoctl social <id> --llm`), then run `./toolchain/videoctl social <id>`. Outputs: `deliverables/linkedin_post.md` and `deliverables/twitter_post.md`.
+   - House style: localize per language (never translate literally); **LinkedIn post bodies MUST contain zero URLs** (the tool rejects links in the body — put the video/essay link in `first_comment`!). No hashtags/emoji by default; AI-generation disclosure stays in the video description.
    - X drafts are hard-validated against the weighted 280 limit: CJK/fullwidth characters count 2, every URL counts 23 (the check already includes the link). Over-length drafts fail with the exact count.
 
 ## Engineering Rules & Hard-Won Lessons

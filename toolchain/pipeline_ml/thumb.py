@@ -66,13 +66,15 @@ def _fit(img, w, h):
     return img.crop((left, top, left + w, top + h))
 
 
-def _shade(img, side="left"):
-    """左暗右亮的渐变，保证文字可读又不糊画面。"""
+def _shade(img, side="left", *, minimal: bool = False):
+    """左暗右亮的渐变，保证文字可读又不糊画面；minimal 模式下提高对比度适配手机小图。"""
     from PIL import Image, ImageDraw
     mask = Image.new("L", (W, H), 0)
     d = ImageDraw.Draw(mask)
+    peak = 225 if minimal else 190
+    reach = 0.88 if minimal else 0.78
     for x in range(W):
-        v = int(190 * max(0.0, 1 - x / (W * 0.78)))
+        v = int(peak * max(0.0, 1 - x / (W * reach)))
         d.line([(x, 0), (x, H)], fill=v)
     black = Image.new("RGB", (W, H), (8, 10, 14))
     return Image.composite(black, img, mask)
@@ -108,9 +110,11 @@ def build(proj: Project, langs: list[str] | None = None) -> dict:
                 print(f"[thumb {code}] 没有可用背景图，跳过")
                 continue
             bg = cands[0]
+        layout = str(cfg.get("layout", "classic")).strip().lower()
+        is_minimal = layout == "minimal"
         img = Image.open(bg).convert("RGB")
         img = _fit(img, W, H)
-        img = _shade(img)
+        img = _shade(img, minimal=is_minimal)
 
         font_path = _pick_font(code, cfg.get("font"))
         # 支持 {min}/{mmss} 自动填时长
@@ -127,23 +131,30 @@ def build(proj: Project, langs: list[str] | None = None) -> dict:
         title = str(cfg.get("title", proj.cfg.get("title", "")))
         for key, value in subs_map.items():
             title = title.replace("{" + key + "}", value)
-        kicker = str(cfg.get("kicker", ""))
-        if subs_map:
+        # minimal 模式默认去掉 kicker/footer，只留 4-8 个超大高对比字
+        kicker = "" if is_minimal else str(cfg.get("kicker", ""))
+        if kicker and subs_map:
             kicker = kicker.format(**subs_map)
-        footer = str(cfg.get("footer", ""))
-        tsize = int(cfg.get("title_size", 84))
+        footer = "" if is_minimal else str(cfg.get("footer", ""))
+        if is_minimal and code in ("zh", "ja"):
+            char_len = len("".join(title.split()))
+            if char_len > 10:
+                print(f"[thumb {code}] WARN: minimal 封面建议 4-8 个大字，当前 {char_len} 字")
+        default_size = 112 if is_minimal else 84
+        tsize = int(cfg.get("title_size", default_size))
         f_title = ImageFont.truetype(font_path, tsize)
         f_kick = ImageFont.truetype(font_path, 30)
         f_foot = ImageFont.truetype(font_path, 24)
 
         d = ImageDraw.Draw(img)
-        margin = 78
-        lines = _title_lines(title, f_title, W - 2 * margin)
-        while len(lines) * int(tsize * 1.22) > H - 180 and tsize > 26:
+        margin = 72 if is_minimal else 78
+        max_text_w = W - 2 * margin
+        lines = _title_lines(title, f_title, max_text_w)
+        while len(lines) * int(tsize * 1.22) > H - (120 if is_minimal else 180) and tsize > 26:
             tsize -= 4
             f_title = ImageFont.truetype(font_path, tsize)
-            lines = _title_lines(title, f_title, W - 2 * margin)
-        line_h = int(tsize * 1.22)
+            lines = _title_lines(title, f_title, max_text_w)
+        line_h = int(tsize * (1.18 if is_minimal else 1.22))
         block_h = line_h * len(lines) + (44 if kicker else 0) + (36 if footer else 0)
         y = (H - block_h) // 2
 
@@ -153,7 +164,7 @@ def build(proj: Project, langs: list[str] | None = None) -> dict:
             y += 44
         highlight = str(cfg.get("highlight", ""))
         accent = tuple(cfg.get("accent_color", (255, 196, 64)))
-        stroke_w = max(2, tsize // 30)
+        stroke_w = max(4 if is_minimal else 2, tsize // (20 if is_minimal else 30))
         for ln in lines:
             # Optional highlight substring drawn in accent color (feed pop);
             # thick stroke keeps big type readable over bright backgrounds.

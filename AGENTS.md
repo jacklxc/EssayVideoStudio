@@ -11,10 +11,16 @@ Read [README.md](README.md), [LAYOUT.md](LAYOUT.md), and [skills/essay-video/SKI
 5. **Respect hardware limits**: Check GPU/memory state before starting local ComfyUI jobs. Do not submit speculative GPU test jobs without user intent.
 6. **Keep private files out of Git**: `assets/`, `projects/`, `settings.yaml`, and `.env` are gitignored. Never stage or commit personal voice clips, manuscripts, or API keys.
 
-## v2 Architecture Rules (Remotion + Local LLM + Audio-First)
+## v0.2.0 Architecture Rules (Infographic-First + Retention Guardrails)
 
 1. **Strict Tier Boundary (Data vs. Renderer)**: Local models (e.g., Qwen4) ONLY fill validated JSON data in `plan/storyboard.json` (`card.type`, `card.content`, `bg_mode`, `loop_tag`, `chapter`) checked by `essay_video/schema.py`. Never let a local model write freeform React/CSS/TSX into `remotion/`.
 2. **Audio-First, Frame-Locked**: Always generate/clean TTS (`tts`, `speech`) and build exact timelines (`timeline`) before rendering (`video`). Remotion `durationInFrames` is derived deterministically from `timeline_<lang>.json` durations.
-3. **Anti-Overflow Physical Limits**: Keep Remotion card text concise (`zh <= 30 chars`, `en <= 20 words`, `ja <= 35 chars`, max 4 bullets per card). Reserve `10%` horizontal/top safe margin and bottom band for subtitles + chapter progress bar.
-4. **Background Modes & 4090 Loop Budget**: `bg_mode` is `"solid" | "video_loop" | "image"`. Cap newly triggered `generate_loop: true` scenes at **<= 5 per episode**; reuse `assets/loops/` or fallback to `bg_mode: "solid"` for remaining scenes. Loop prompts must never depict faces, hands, crowds, or text.
-5. **House Style Guardrails**: Jump straight into a sharp hook in paragraph 1 (never repeat the title verbatim); never put spoken AI disclaimers in narration audio (keep disclosure in `publish.md` description); mix narration with sidechain-ducked ambient BGM normalized to `-14 LUFS` (`mix`) and verify with `qc`.
+3. **Anti-Overflow & Language Lock**: Keep Remotion card text concise (`zh <= 30 chars`, `en <= 20 words`, `ja <= 35 chars`, max 4 bullets per card). Every `card.content` MUST include the target language key (`remotion_render.py` refuses silent cross-language fallback). Reserve `10%` horizontal/top safe margin and keep `show_subtitles: true` by default with `show_progress_bar: false`.
+4. **Infographic-First Visual Mix & Pacing**: Prefer programmatic infographic cards (`BigNumberCard`, `QuadrantChart`, `FlowDiagram`, `TwoColumnCompare`, `StatChart`, `BulletList`) with automatic progressive beat reveals every 3–5s. Keep `video_loop` scenes at `<= 30%` of the episode (and newly generated loops `<= 5` per episode); `TitleCard` auto-fades after `4.0s` (`max_duration_s`) on non-solid backgrounds. Loop prompts must never depict faces, hands, crowds, or text.
+5. **Retention, Packaging & Distribution Guardrails**:
+   - Jump straight into a concrete tension/contrast hook in `s01` (NEVER repeat the title verbatim; run `videoctl rewrite <id>` between `start` and `tts`).
+   - Do NOT prefix titles with `[EP X]` numbering; leave a curiosity gap (do not spoil the conclusion in the title).
+   - YouTube Route B defaults `primary_lang` to the project `master` (e.g., `zh`) rather than `en`.
+   - LinkedIn posts MUST NOT put URLs in the body — put links in the **first comment** (`videoctl social <id> --mode release`), and use `--mode seed` to test topics before full production.
+   - Use `thumb --layout minimal --highlight <word>` for 4–8 big high-contrast chars on covers.
+   - Mix narration with sidechain-ducked ambient BGM normalized to `-14 LUFS` (`mix`) and verify with `qc`.

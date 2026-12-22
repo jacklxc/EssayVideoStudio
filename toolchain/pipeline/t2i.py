@@ -145,7 +145,7 @@ def generate(proj: Project, prompt: str, out: Path, *, steps: int = 25, w: int |
         free_mib = check_gpu_free_vram_mib()
     if free_mib is not None and free_mib < min_free_vram_mib:
         raise RuntimeError(
-            f"空闲显存不足 ({free_mib} MiB < {min_free_vram_mib} MiB)，请先停止本地 LLM 服务（如 ~/start-qwen4.sh stop）再跑 Qwen-Image-2.1"
+            f"空闲显存不足 ({free_mib} MiB < {min_free_vram_mib} MiB)，请先停止本地 LLM 服务（如 ~/start-qwen.sh stop）再跑 Qwen-Image-2.1"
         )
     v = proj.get("video", {})
     tw = int(proj.get("images", {}).get("target_width", 2560))

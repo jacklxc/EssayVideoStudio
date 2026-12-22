@@ -328,7 +328,7 @@ def generate_minimax_loop(
     if free_mib is not None and free_mib < min_free_vram_mib:
         raise RuntimeError(
             f"Insufficient free GPU VRAM for MiniMax H3 ({free_mib} MiB < {min_free_vram_mib} MiB). "
-            "Stop local LLM server (e.g. ~/start-qwen4.sh stop) before running ComfyUI video generation."
+            "Stop local LLM server (e.g. ~/start-qwen.sh stop) before running ComfyUI video generation."
         )
 
     api = comfy_url.rstrip("/")
