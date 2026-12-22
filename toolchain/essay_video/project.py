@@ -147,7 +147,7 @@ def keyword_hint(text):
     return [" ".join(list(words)[:3])] if words else []
 
 
-def initialize(path, identifier, lang, translations):
+def initialize(path, identifier, lang, translations, *, include_title_scene=False):
     local = datetime.now().strftime("%Y%m%d")
     slug = re.sub(r"[^a-z0-9]+", "-", path.stem.lower()).strip("-")[:44] or "essay"
     root = directory(identifier or f"{local}-{slug}")
@@ -160,9 +160,14 @@ def initialize(path, identifier, lang, translations):
         raise ValueError("已有译文的正文段数不同，请按场景对齐，或先导入主稿再编辑 plan/storyboard.json")
     titles = {code: title for code, (title, _) in editions.items()}
     scenes = []
-    for index in range(len(editions[lang][1]) + 1):
-        text = {code: title if index == 0 else body[index-1] for code, (title, body) in editions.items()}
-        scenes.append({"id": f"s{index + 1:02d}", "text": text,
+    if include_title_scene:
+        text = {code: title for code, (title, _) in editions.items()}
+        scenes.append({"id": "s01", "text": text,
+                       "queries": keyword_hint(text.get("en", text[lang])), "note": ""})
+    offset = len(scenes)
+    for index in range(len(editions[lang][1])):
+        text = {code: body[index] for code, (_, body) in editions.items()}
+        scenes.append({"id": f"s{offset + index + 1:02d}", "text": text,
                        "queries": keyword_hint(text.get("en", text[lang])), "note": ""})
     with TemporaryDirectory(prefix=".init-", dir=root.parent) as staging:
         staged = Path(staging) / root.name

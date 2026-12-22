@@ -9,17 +9,24 @@ so the export step can refuse to run on a failing project.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 
 from pipeline_ml import assemble
 
-from . import schema
+from . import schema, youtube
 from .project import read_json, write_json
 
 # A trailing silence shorter than this is a natural tail pad, not dead air.
 TAIL_SILENCE_TOLERANCE_S = 0.6
 _TRAILING_EPS_S = 0.05
+
+# v0.2.0 retention & packaging guardrails
+MAX_VIDEO_LOOP_RATIO = 0.30
+MAX_STATIC_SHOT_S = 8.0
+FIRST_30S_MAX_BEAT_S = 5.0
+_NORM_STRIP_RE = re.compile(r"[\s\W_]+", re.UNICODE)
 
 
 def _missing(path: Path) -> dict:
@@ -173,6 +180,132 @@ def check_speech_reports(root: Path, lang: str, *, min_score: float = 0.80, min_
     }
 
 
+def _normalize_for_overlap(text: str) -> str:
+    return _NORM_STRIP_RE.sub("", str(text or "")).lower()
+
+
+def _is_title_parroted(title: str, opener: str) -> bool:
+    """Detect when the opening sentence verbatim repeats the video title."""
+    t_norm = _normalize_for_overlap(title)
+    o_norm = _normalize_for_overlap(opener)
+    if len(t_norm) < 6 or len(o_norm) < 6:
+        return False
+    # Exact prefix/substring match against the opening sentence
+    first_sent = re.split(r"[。！？.!?]", str(opener or ""), maxsplit=1)[0]
+    f_norm = _normalize_for_overlap(first_sent)
+    if t_norm in f_norm or (len(f_norm) >= 10 and f_norm in t_norm):
+        return True
+    # High token/character overlap check for slightly tweaked repeats
+    if o_norm.startswith(t_norm[: min(len(t_norm), 14)]):
+        return True
+    return False
+
+
+def check_packaging_rules(
+    root: Path,
+    langs: list[str],
+    *,
+    max_video_loop_ratio: float = MAX_VIDEO_LOOP_RATIO,
+    max_static_shot_s: float = MAX_STATIC_SHOT_S,
+) -> dict:
+    """Zero-token checks for v0.2.0 retention/packaging rules.
+
+    Hard errors (must fix before export):
+    - Card content missing a target language (prevents English titles on Chinese video).
+    - Opening scene verbatim repeats the episode title.
+    - Title starts with an episode-number prefix like '[EP 5]'.
+
+    Warnings (advisory until pipeline pacing is tuned):
+    - High video_loop share (>30% of scenes) or unslotted scenes lacking infographic cards.
+    - Static scenes exceeding max_static_shot_s (when timeline files exist).
+    """
+    root = Path(root)
+    sb_path = root / "plan" / "storyboard.json"
+    if not sb_path.is_file():
+        return {"ok": True, "skipped": True, "errors": [], "warnings": []}
+    sb = read_json(sb_path)
+    scenes = sb.get("scenes") or []
+    titles = sb.get("titles") or {}
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    for lang in langs:
+        title = str(titles.get(lang) or "").strip()
+        if title and youtube.has_episode_prefix(title):
+            errors.append(
+                f"{lang}/title: starts with episode prefix ({title[:30]!r}); move EP number to description/playlist"
+            )
+        if scenes and title:
+            opener = str((scenes[0].get("text") or {}).get(lang) or "").strip()
+            if opener and _is_title_parroted(title, opener):
+                errors.append(
+                    f"{lang}/hook: s01 repeats the title verbatim ({opener[:40]!r}); lead with a concrete tension/question"
+                )
+        for sc in scenes:
+            sid = sc.get("id", "?")
+            card = sc.get("card") or {}
+            content_map = card.get("content") or {}
+            if content_map and lang not in content_map:
+                avail = ", ".join(sorted(content_map.keys()))
+                errors.append(
+                    f"{sid}/{lang}: card.content missing language {lang!r} (available: {avail})"
+                )
+
+    if scenes:
+        loop_count = sum(1 for sc in scenes if sc.get("bg_mode") == "video_loop")
+        loop_ratio = loop_count / len(scenes)
+        if loop_ratio > max_video_loop_ratio:
+            warnings.append(
+                f"visual_mix: video_loop scenes {loop_count}/{len(scenes)} ({loop_ratio:.0%}) "
+                f"> target {max_video_loop_ratio:.0%}; prefer infographic cards for abstract concepts"
+            )
+        info_count = sum(
+            1 for sc in scenes
+            if ((sc.get("card") or {}).get("type") in schema.INFOGRAPHIC_CARD_TYPES)
+        )
+        if info_count == 0 and len(scenes) >= 4:
+            warnings.append(
+                "visual_mix: zero infographic cards (TwoColumnCompare/StatChart/BigNumberCard/QuadrantChart/FlowDiagram)"
+            )
+
+    # Check scene durations against pacing target when timeline exists
+    for lang in langs:
+        tl_path = None
+        for cand in (
+            root / "work" / "render" / f"timeline_{lang}.json",
+            root / f"timeline_{lang}.json",
+            root / "work" / "youtube_shared" / "timeline_slot.json",
+        ):
+            if cand.is_file():
+                tl_path = cand
+                break
+        if tl_path is None:
+            continue
+        try:
+            tl = read_json(tl_path)
+        except (OSError, ValueError):
+            continue
+        spec_by_id = {sc.get("id"): sc for sc in scenes}
+        for tl_sc in tl.get("scenes") or []:
+            sid = tl_sc.get("id", "")
+            slot_s = float(tl_sc.get("slot") or tl_sc.get("duration") or 0.0)
+            sc_spec = spec_by_id.get(sid) or {}
+            has_slots = bool(sc_spec.get("slots"))
+            ctype = (sc_spec.get("card") or {}).get("type", "")
+            is_infographic = ctype in schema.INFOGRAPHIC_CARD_TYPES
+            if slot_s > max_static_shot_s and not has_slots and not is_infographic:
+                warnings.append(
+                    f"{lang}/{sid}: static {sc_spec.get('bg_mode', 'solid')}/{ctype or 'none'} "
+                    f"lasts {slot_s:.1f}s > {max_static_shot_s:.0f}s (add slots or an infographic card)"
+                )
+
+    return {
+        "ok": not errors,
+        "errors": errors,
+        "warnings": warnings,
+    }
+
+
 def check_storyboard_contract(root: Path, *, max_new_loops: int = 5) -> dict:
     """plan/storyboard.json must still satisfy schema.validate_storyboard (card + loop caps)."""
     root = Path(root)
@@ -244,6 +377,11 @@ def run_qc_gate(
     checks["storyboard"] = storyboard
     if not storyboard["ok"]:
         errors.append(f"storyboard: {storyboard.get('error')}")
+
+    packaging = check_packaging_rules(root, langs)
+    checks["packaging"] = packaging
+    errors.extend(packaging.get("errors", []))
+    warnings.extend(packaging.get("warnings", []))
 
     for lang in langs:
         entry: dict = {}

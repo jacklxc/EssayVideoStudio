@@ -119,19 +119,30 @@ def _default_card_for_scene(
     lang: str,
     index: int,
     has_image: bool,
+    *,
+    allow_cross_lang_fallback: bool = False,
 ) -> tuple[str, dict[str, Any]]:
     if sc_spec and sc_spec.card:
-        c = sc_spec.card.content.get(lang) or (
-            sc_spec.card.content.get(sb.master) if sb else None
-        ) or next(iter(sc_spec.card.content.values()), None)
-        if c is not None:
-            return sc_spec.card.type, c.model_dump()
+        content_map = sc_spec.card.content or {}
+        if lang in content_map:
+            return sc_spec.card.type, content_map[lang].model_dump()
+        if content_map:
+            if allow_cross_lang_fallback:
+                c = (content_map.get(sb.master) if sb else None) or next(iter(content_map.values()))
+                return sc_spec.card.type, c.model_dump()
+            avail = ", ".join(sorted(content_map.keys()))
+            raise ValueError(
+                f"{sid}: card.content missing language {lang!r} (available: {avail}). "
+                f"Add '{lang}' content in plan/storyboard.json to prevent cross-language overlays."
+            )
     raw_text = ""
     if sc_spec:
-        raw_text = sc_spec.text.get(lang) or next(iter(sc_spec.text.values()), "")
+        raw_text = sc_spec.text.get(lang) or (
+            next(iter(sc_spec.text.values()), "") if allow_cross_lang_fallback else ""
+        )
     if index == 0:
         headline = (sb.titles.get(lang) if sb else "") or proj.cfg.get("title") or raw_text
-        return "TitleCard", {"kicker": sid.upper(), "headline": headline}
+        return "TitleCard", {"kicker": "", "headline": headline, "max_duration_s": 4.0}
     if has_image:
         return "ImageBackdrop", {"caption": ""}
     short = " ".join(raw_text.split())[:60]

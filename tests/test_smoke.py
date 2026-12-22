@@ -44,8 +44,8 @@ class EssayVideoStudioTests(unittest.TestCase):
 
             zh_md = root / "zh.md"
             en_md = root / "en.md"
-            zh_md.write_text("# 测试标题\n\n第一段测试正文。\n", encoding="utf-8")
-            en_md.write_text("# Test Title\n\nFirst test paragraph.\n", encoding="utf-8")
+            zh_md.write_text("# 测试标题\n\n第一段开场钩子。\n\n第二段展开分析。\n", encoding="utf-8")
+            en_md.write_text("# Test Title\n\nFirst hook paragraph.\n\nSecond analysis paragraph.\n", encoding="utf-8")
 
             with patch.object(project, "ROOT", root), patch.object(visuals, "ROOT", root):
                 proj_dir = project.initialize(zh_md, "demo-ep", "zh", {"en": en_md})
@@ -108,8 +108,8 @@ class EssayVideoStudioTests(unittest.TestCase):
             )
             zh_md = root / "zh.md"
             en_md = root / "en.md"
-            zh_md.write_text("# 封面标题\n\n第一段测试正文。\n", encoding="utf-8")
-            en_md.write_text("# Cover Title\n\nFirst test paragraph.\n", encoding="utf-8")
+            zh_md.write_text("# 封面标题\n\n第一段开场钩子。\n\n第二段展开分析。\n", encoding="utf-8")
+            en_md.write_text("# Cover Title\n\nFirst hook paragraph.\n\nSecond analysis paragraph.\n", encoding="utf-8")
 
             with patch.object(project, "ROOT", root), patch.object(visuals, "ROOT", root):
                 proj_dir = project.initialize(zh_md, "yt-demo", "zh", {"en": en_md})
@@ -141,9 +141,9 @@ class EssayVideoStudioTests(unittest.TestCase):
                 self.assertEqual(len(thumbs), 1)
 
                 res = youtube.export_tracks(proj_dir, p, mode="both", include_multitrack=True)
-                self.assertEqual(res["shared"]["base_lang"], "en")
-                self.assertTrue(Path(res["shared"]["shared_video"]).name.endswith("_en.mp4"))
-                self.assertFalse((proj_dir / "deliverables" / "youtube_multitrack" / "yt-demo_shared_zh.mp4").exists())
+                self.assertEqual(res["shared"]["base_lang"], "zh")
+                self.assertTrue(Path(res["shared"]["shared_video"]).name.endswith("_zh.mp4"))
+                self.assertFalse((proj_dir / "deliverables" / "youtube_multitrack" / "yt-demo_shared_en.mp4").exists())
                 self.assertTrue(Path(res["natural"]["zh"]["m4a"]).is_file())
                 self.assertTrue(Path(res["shared"]["multitrack_video"]).is_file())
                 # Verify multitrack MP4 actually contains 2 audio streams
@@ -161,8 +161,8 @@ class EssayVideoStudioTests(unittest.TestCase):
                 publish_md = (proj_dir / "deliverables" / "publish.md").read_text(encoding="utf-8")
                 self.assertIn("Upload checklist", publish_md)
                 self.assertIn("Route B", publish_md)
-                self.assertIn("yt-demo_en.mp4", publish_md)
-                self.assertIn("yt-demo_zh_track.m4a", publish_md)
+                self.assertIn("yt-demo_zh.mp4", publish_md)
+                self.assertIn("yt-demo_en_track.m4a", publish_md)
 
     def test_social_posts_weighted_limit_and_render(self) -> None:
         from types import SimpleNamespace

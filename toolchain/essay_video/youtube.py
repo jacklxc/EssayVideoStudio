@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -13,6 +14,12 @@ from pipeline_ml import align, subtitle, thumb, video
 from . import audio_mix, project as proj_mod, remotion_render
 
 ISO_639_2 = {"zh": "zho", "en": "eng", "ja": "jpn", "ko": "kor"}
+EP_PREFIX_RE = re.compile(r"^\s*(?:\[\s*(?:EP|E)\.?\s*\d+\s*\]|(?:EP|E)\.?\s*\d+\s*[:：\-|·]|第\s*\d+\s*[期集话]\s*[:：\-|·]?)\s*", re.IGNORECASE)
+
+
+def has_episode_prefix(title: str) -> bool:
+    """Return True if a title starts with clutter like '[EP 5]' or 'EP3:'."""
+    return bool(EP_PREFIX_RE.match(str(title or "")))
 
 
 def _atomic_copy(src: Path, dst: Path) -> Path:
@@ -56,16 +63,16 @@ def _probe_duration(path: Path) -> float:
 
 
 def primary_upload_lang(proj, langs: list[str] | None = None) -> str:
-    """Return the original-track language for YouTube Route B (default: en when present)."""
+    """Return the original-track language for YouTube Route B (default: project master, e.g. zh)."""
     targets = langs or list(proj.langs)
     yt_cfg = proj.cfg.get("youtube") or {}
     configured = str(yt_cfg.get("primary_lang") or yt_cfg.get("base_lang") or "").strip()
     if configured and configured in targets:
         return configured
-    if "en" in targets:
-        return "en"
-    master = getattr(proj, "master", "")
-    return master if master in targets else targets[0]
+    master = str(getattr(proj, "master", "") or proj.cfg.get("master") or "").strip()
+    if master and master in targets:
+        return master
+    return targets[0]
 
 
 def render_thumbnails(
@@ -79,6 +86,8 @@ def render_thumbnails(
     footer: str = "",
     title_size: int | None = None,
     font: str = "",
+    layout: str = "",
+    highlight: str = "",
     export_to_deliverables: bool = True,
 ) -> dict[str, str]:
     """Customize thumb settings (optional), render 1280x720 covers, and export."""
@@ -91,6 +100,8 @@ def render_thumbnails(
             ("footer", footer),
             ("title_size", title_size),
             ("font", font),
+            ("layout", layout),
+            ("highlight", highlight),
         ) if v not in ("", None)
     }
     if overrides:
@@ -305,7 +316,9 @@ def _upload_checklist(root: Path, proj) -> list[str]:
     lines += [
         "### Before uploading",
         "",
-        "- Covers are 1280×720 (enforced at build); eyeball them once for text rendering.",
+        "- Keep one primary language per channel (avoid splitting languages into separate uploads on the same channel).",
+        "- Do not put `[EP X]` numbering at the front of titles; put episode numbers in the description or playlist.",
+        "- Covers are 1280×720 (enforced at build); eyeball them once for text rendering and 4–8 big readable characters.",
         "- Keep the AI-generation disclosure in each language's Description.",
         "- Chapters and image credits (when present) live in each Description above.",
     ]
@@ -406,7 +419,14 @@ def build_publish(root: Path, proj, *, use_llm: bool = False, force: bool = Fals
                         q_words.append(q)
             keywords = q_words[:12]
 
+        warnings = []
+        if has_episode_prefix(title):
+            warnings.append("title starts with episode number prefix (move to description/playlist)")
         result[code] = {"title": title, "description": description, "keywords": keywords}
+        if warnings:
+            result[code]["warnings"] = warnings
+            for w in warnings:
+                print(f"PUBLISH_WARN {code}: {w}")
         md_lines.extend([
             "",
             f"## {code}",
