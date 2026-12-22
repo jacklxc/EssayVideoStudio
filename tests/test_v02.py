@@ -336,7 +336,11 @@ class EssayVideoV02Tests(unittest.TestCase):
             voice.parent.mkdir(parents=True)
             voice.write_bytes(b"RIFFdemo")
             with patch.dict("os.environ", {"ESSAY_VIDEO_ROOT": str(root)}):
-                vc = comfy.ComfyTTS(node="AILab_Qwen3TTSVoiceClone_Advanced", unload_models=False)
+                vc = comfy.ComfyTTS(
+                    node="AILab_Qwen3TTSVoiceClone_Advanced",
+                    input_dir=str(root),
+                    unload_models=False,
+                )
                 wf_vc = vc.build_workflow("测试", "zh", 7, "p", str(voice), "参考文本")
             self.assertIn("10", wf_vc)
             self.assertEqual(wf_vc["20"]["class_type"], "AILab_Qwen3TTSVoiceClone_Advanced")
