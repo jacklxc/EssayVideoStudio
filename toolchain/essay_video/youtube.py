@@ -75,6 +75,21 @@ def primary_upload_lang(proj, langs: list[str] | None = None) -> str:
     return targets[0]
 
 
+def picture_upload_lang(proj, langs: list[str] | None = None) -> str:
+    """Language of the shared picture/slides (default: the original-track language).
+
+    Set `youtube.picture_lang` to decouple picture from audio — e.g. a
+    Chinese original track with icon-level English slides for multilingual
+    readability (`primary_lang: zh`, `picture_lang: en`).
+    """
+    targets = langs or list(proj.langs)
+    yt_cfg = proj.cfg.get("youtube") or {}
+    configured = str(yt_cfg.get("picture_lang") or "").strip()
+    if configured and configured in targets:
+        return configured
+    return primary_upload_lang(proj, targets)
+
+
 def render_thumbnails(
     root: Path,
     proj,
@@ -197,19 +212,20 @@ def export_tracks(
             proj_mod.write_json(tl_path, tl_data)
 
         base_lang = primary_upload_lang(proj, targets)
+        picture_lang = picture_upload_lang(proj, targets)
         if proj.cfg.get("renderer", "still") == "remotion" and remotion_render.remotion_available():
             base_tl_view = {
                 "scenes": tl_data["scenes"],
                 "gap": tl_data.get("gap", 0),
-                **tl_data["languages"][base_lang],
+                **tl_data["languages"][picture_lang],
             }
             base_audio_for_render = Path(
                 base_tl_view.get("mixed") or base_tl_view["aligned"]
             )
             remotion_render.render_language_video(
-                proj, base_lang, base_tl_view, audio_path=base_audio_for_render
+                proj, picture_lang, base_tl_view, audio_path=base_audio_for_render
             )
-            silent = proj.dir / "video" / f"{proj.name}_{base_lang}_silent.mp4"
+            silent = proj.dir / "video" / f"{proj.name}_{picture_lang}_silent.mp4"
         else:
             silent = video._montage(proj, tl_data["scenes"], float(tl_data.get("gap", 0)), "yt_shared")
 
@@ -221,6 +237,8 @@ def export_tracks(
         base_mp4.parent.mkdir(parents=True, exist_ok=True)
         video._mux(silent, base_audio, base_mp4)
         summary["shared"]["base_lang"] = base_lang
+        if picture_lang != base_lang:
+            summary["shared"]["picture_lang"] = picture_lang
         summary["shared"]["shared_video"] = str(base_mp4)
 
         if include_multitrack:
@@ -290,6 +308,11 @@ def _upload_checklist(root: Path, proj) -> list[str]:
             lines.append(
                 f"- Upload base video `{shared_base.name}` (original audio: `{base_lang}`){srt_note}"
                 f" with `{base_lang}` cover `{proj.name}_{base_lang}_thumb.jpg`"
+                + (
+                    f" — slides/picture in `{picture_upload_lang(proj)}` for all audio languages"
+                    if picture_upload_lang(proj) != base_lang
+                    else ""
+                )
             )
         else:
             lines.append(f"- Re-run `videoctl tracks {proj.name} --mode shared` to build the `{base_lang}` base video")
