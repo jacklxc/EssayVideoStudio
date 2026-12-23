@@ -221,15 +221,19 @@ def build_language_props(
         card_type, card_payload = _default_card_for_scene(
             proj, sb, sc_spec, sid, lang, idx, bool(imgs)
         )
-        # Bilingual secondary headline (scheme 2): on the master-language
-        # render only, echo the secondary language's short card title under
-        # the main title. Set `video.secondary_lang` in project.yaml.
+        # Bilingual secondary headline (scheme 2): on the designated render
+        # language only, echo the secondary language's short card title under
+        # the main title. Set `video.secondary_lang` plus optionally
+        # `video.secondary_on` (defaults to the project master language;
+        # e.g. English-primary pictures with a Chinese secondary line set
+        # secondary_on: en while master stays zh for timeline pacing).
         sec_lang = str(v.get("secondary_lang") or "")
         master_lang = str(proj.cfg.get("master") or lang)
+        sec_on = str(v.get("secondary_on") or master_lang)
         if (
             sec_lang
             and sec_lang != lang
-            and lang == master_lang
+            and lang == sec_on
             and sc_spec
             and sc_spec.card
         ):
@@ -343,6 +347,10 @@ def build_language_props(
             bg_mode = "solid"
 
         cues = cues_by_scene.get(sid, [])
+        chapter_text = (
+            ((getattr(sc_spec, "chapter_titles", None) or {}).get(lang) if sc_spec else None)
+            or (sc_spec.chapter if sc_spec and sc_spec.chapter else sid.upper())
+        )
         chash = schema.scene_content_hash(
             scene_id=sid,
             lang=lang,
@@ -356,10 +364,11 @@ def build_language_props(
             bg_assets=bg_assets_for_hash,
             cues=cues,
             theme=theme,
+            chapter=chapter_text,
         )
         scenes_props.append({
             "id": sid,
-            "chapter": (sc_spec.chapter if sc_spec and sc_spec.chapter else sid.upper()),
+            "chapter": chapter_text,
             "durationInFrames": duration_frames,
             "startSec": float(tl_sc.get("start", 0.0)),
             "cardType": card_type,

@@ -313,6 +313,13 @@ export const SecondaryHeadline: React.FC<{ scene: SceneProps; theme: ThemeProps 
 }) => {
   const text = scene.card.secondary_headline;
   if (!text) return null;
+  // Secondary line may be in any language (e.g. Chinese under an English
+  // primary picture) — pick the font stack by script, not the render lang.
+  const stack = /[\u3040-\u30ff]/.test(text)
+    ? FONT_STACKS.ja
+    : /[\u4e00-\u9fff]/.test(text)
+      ? FONT_STACKS.zh
+      : FONT_STACKS.en;
   return (
     <div
       style={{
@@ -321,7 +328,7 @@ export const SecondaryHeadline: React.FC<{ scene: SceneProps; theme: ThemeProps 
         fontSize: 19,
         lineHeight: 1.4,
         fontWeight: 600,
-        fontFamily: FONT_STACKS.en,
+        fontFamily: stack,
       }}
     >
       {text}

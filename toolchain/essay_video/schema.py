@@ -287,11 +287,12 @@ def scene_content_hash(
     bg_assets: list[str],
     cues: list[dict[str, Any]],
     theme: dict[str, Any],
+    chapter: str = "",
 ) -> str:
     """Deterministic 12-char SHA256 cache key for per-scene Remotion rendering."""
     blob = json.dumps(
         {
-            "v": 2,
+            "v": 3,
             "scene_id": scene_id,
             "lang": lang,
             "duration_frames": duration_frames,
@@ -300,6 +301,7 @@ def scene_content_hash(
             "height": height,
             "card_type": card_type,
             "card_payload": card_payload,
+            "chapter": chapter,
             "bg_mode": bg_mode,
             "bg_assets": bg_assets,
             "cues": cues,
