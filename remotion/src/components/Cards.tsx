@@ -1088,7 +1088,9 @@ export const SubtitleOverlay: React.FC<{
         position: "absolute",
         left: Math.round(width * 0.08),
         right: Math.round(width * 0.08),
-        bottom: 52,
+        // Sit above YouTube's default CC zone (bottom-center) so burned-in
+        // subtitles never stack/fight with player captions when CC is on.
+        bottom: 128,
         display: "flex",
         justifyContent: "center",
         pointerEvents: "none",
