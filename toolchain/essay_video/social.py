@@ -35,6 +35,10 @@ STYLE_GUIDE = (
     "concise first-person reflections; (3) one discussion question or comment pointer.\n"
     "- Keep claims faithful to the source text; invent no statistics.\n"
     "- No hashtags, no emoji, no AI-disclosure in the post body.\n"
+    "- X may be a thread: optional `twitter_thread` (list of tweet texts). First tweet is a "
+    "short hook (<= ~100 chars) with NO link; expand the argument in middle tweets; the LAST "
+    "tweet carries the video link (appended by the renderer as [link]). Never put a URL in "
+    "any tweet except that appended link.\n"
     f"- Twitter posts must fit {X_LIMIT} weighted characters "
     "(CJK/fullwidth characters count 2; a URL counts 23) once the link is appended."
 )
@@ -156,17 +160,29 @@ def build_social(
         linkedin = str(entry.get("linkedin", "")).strip()
         first_comment = str(entry.get("first_comment", "")).strip()
         twitter = str(entry.get("twitter", "")).strip()
-        if not linkedin or not twitter:
+        thread_raw = entry.get("twitter_thread") or []
+        thread = [str(t).strip() for t in thread_raw if str(t).strip()] if isinstance(thread_raw, list) else []
+        if not linkedin or not (twitter or thread):
             raise ValueError(f"{code} 缺 LinkedIn/X 草稿：写入 plan/social.json 或用 --llm 生成")
         if has_url(linkedin):
             raise ValueError(
                 f"{code} LinkedIn 正文禁止包含外链（请移到 first_comment）：{linkedin[:60]!r}"
             )
-        twitter_weighted = weighted_len(twitter) + URL_WEIGHT
-        if twitter_weighted > X_LIMIT:
-            raise ValueError(
-                f"{code} X 帖超长：{twitter_weighted}/{X_LIMIT}（正文 {weighted_len(twitter)} + 链接 {URL_WEIGHT}）"
-            )
+        if any(has_url(t) for t in thread):
+            raise ValueError(f"{code} X thread 内禁止放 URL（链接只由渲染器追加到末条）")
+        if thread:
+            weights = [weighted_len(t) for t in thread]
+            if any(w > X_LIMIT for w in weights[:-1]) or weights[-1] + URL_WEIGHT > X_LIMIT:
+                raise ValueError(
+                    f"{code} X thread 超长：weights={weights}（末条另计链接 {URL_WEIGHT}，上限 {X_LIMIT}）"
+                )
+            twitter_weighted = weights[-1] + URL_WEIGHT
+        else:
+            twitter_weighted = weighted_len(twitter) + URL_WEIGHT
+            if twitter_weighted > X_LIMIT:
+                raise ValueError(
+                    f"{code} X 帖超长：{twitter_weighted}/{X_LIMIT}（正文 {weighted_len(twitter)} + 链接 {URL_WEIGHT}）"
+                )
         default_comment = (
             "完整视频与文字版：[link]" if code == "zh" else "Full video and essay: [link]"
         )
@@ -175,6 +191,7 @@ def build_social(
             "linkedin_chars": len(linkedin),
             "linkedin_link_in_comment": True,
             "twitter_weighted_with_link": twitter_weighted,
+            **({"twitter_thread_tweets": len(thread)} if thread else {}),
         }
         linkedin_lines += [
             "",
@@ -188,9 +205,54 @@ def build_social(
             "",
             comment_text,
         ]
-        twitter_lines += ["", f"## {code}（{twitter_weighted}/{X_LIMIT} 含链接）", "", twitter, "", "[link]"]
+        if thread:
+            twitter_lines += [
+                "",
+                f"## {code}（thread ×{len(thread)}，末条含链接）",
+                "",
+                "\n\n".join(thread),
+                "",
+                "[link]",
+            ]
+        else:
+            twitter_lines += ["", f"## {code}（{twitter_weighted}/{X_LIMIT} 含链接）", "", twitter, "", "[link]"]
 
     proj_mod.write(out_dir / "linkedin_post.md", "\n".join(linkedin_lines) + "\n")
     proj_mod.write(out_dir / "twitter_post.md", "\n".join(twitter_lines) + "\n")
+
+    # Paste-ready Chinese exports (author's main accounts publish pure
+    # Chinese; links only in LinkedIn first comment / X thread last tweet).
+    master = str((getattr(proj, "cfg", {}) or {}).get("master") or "zh")
+    if master in result:
+        entry = plan_social.get(master, {}) if isinstance(plan_social, dict) else {}
+        body = str(entry.get("linkedin", "")).strip()
+        comment = str(entry.get("first_comment", "")).strip() or (
+            "完整视频与文字版：[link]" if master == "zh" else "Full video and essay: [link]"
+        )
+        if body:
+            proj_mod.write(
+                out_dir / "linkedin_cn.txt",
+                body + f"\n\n【评论区第一条】{comment}\n",
+            )
+        thread_raw = entry.get("twitter_thread") or []
+        thread = [str(t).strip() for t in thread_raw if str(t).strip()] if isinstance(thread_raw, list) else []
+        x_text = "\n\n".join(thread) if thread else str(entry.get("twitter", "")).strip()
+        if x_text:
+            proj_mod.write(out_dir / "x_thread_cn.txt", x_text + "\n\n[link]\n")
+        # Summary card: one representative frame from the master render.
+        summary_s = ((getattr(proj, "cfg", {}) or {}).get("social") or {}).get("summary_frame_s")
+        master_mp4 = out_dir / f"{root.name}_{master}.mp4"
+        if summary_s is not None and master_mp4.is_file():
+            import subprocess
+
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-v", "error",
+                    "-ss", str(summary_s), "-i", str(master_mp4),
+                    "-frames:v", "1", str(out_dir / "summary_card.png"),
+                ],
+                capture_output=True,
+                check=False,
+            )
     print(f"SOCIAL {out_dir}")
     return result
