@@ -145,6 +145,10 @@ class LocalizedCardContent(BaseModel):
     flow_steps: list[FlowStep] = Field(default_factory=list)
     max_duration_s: float | None = None
     caption: str = ""
+    secondary_headline: str = ""
+    beat2_kicker: str = ""
+    beat2_headline: str = ""
+    beat2_caption: str = ""
 
 
 class SceneCard(BaseModel):

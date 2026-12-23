@@ -84,6 +84,10 @@ export const CardPayloadSchema = z.object({
   flow_steps: z.array(FlowStepSchema).default([]),
   max_duration_s: z.number().positive().nullable().optional(),
   caption: z.string().default(""),
+  secondary_headline: z.string().default(""),
+  beat2_kicker: z.string().default(""),
+  beat2_headline: z.string().default(""),
+  beat2_caption: z.string().default(""),
 });
 
 export const ScenePropsSchema = z.object({

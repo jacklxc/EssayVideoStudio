@@ -84,8 +84,9 @@ def remotion_available() -> bool:
     )
 
 
-def _load_cues_by_scene(proj: Project, lang: str, tl_scenes: list[dict]) -> dict[str, list[dict]]:
+def _load_cues_by_scene(proj: Project, lang: str, timeline: dict) -> dict[str, list[dict]]:
     """Map sentence cues into scene-relative timestamps for Remotion SubtitleOverlay."""
+    tl_scenes = timeline.get("scenes") or []
     lang_cfg = proj.cfg.get("languages", {}).get(lang) or {}
     cues_rel = lang_cfg.get("sentence_cues")
     if not cues_rel:
@@ -95,14 +96,36 @@ def _load_cues_by_scene(proj: Project, lang: str, tl_scenes: list[dict]) -> dict
         return {}
     lang_speed = float(lang_cfg.get("speed", 1.0))
     by_seg = json.loads(cues_path.read_text(encoding="utf-8"))
+    # Scene->segment ids come from project config; the shared timeline only
+    # carries per-language cue spans (languages.<lang>.cues: [{id,start,end}]),
+    # not a per-scene segments list. Fall back to those spans for seg starts.
+    seg_ids_by_scene: dict[str, list[str]] = {}
+    for s in proj.cfg.get("scenes") or []:
+        if isinstance(s, dict) and s.get("id"):
+            seg_ids_by_scene[str(s["id"])] = [
+                str(x) for x in ((s.get("segments") or {}).get(lang) or [])
+            ]
+    lang_cues = ((timeline.get("languages") or {}).get(lang) or {}).get("cues") or []
+    cue_span_by_id = {
+        str(c["id"]): c
+        for c in lang_cues
+        if isinstance(c, dict) and c.get("id") is not None
+    }
     out: dict[str, list[dict]] = {}
     for sc in tl_scenes:
         sid = sc["id"]
         sc_start = float(sc["start"])
         items: list[dict] = []
-        for seg in sc.get("segments", []):
-            seg_id = seg["id"]
-            seg_start = float(seg["start"])
+        raw_segs = sc.get("segments") or seg_ids_by_scene.get(sid) or []
+        for seg in raw_segs:
+            if isinstance(seg, dict):
+                seg_id = str(seg["id"])
+                seg_start = float(
+                    seg.get("start", cue_span_by_id.get(seg_id, {}).get("start", sc_start))
+                )
+            else:
+                seg_id = str(seg)
+                seg_start = float(cue_span_by_id.get(seg_id, {}).get("start", sc_start))
             for c in by_seg.get(seg_id, []):
                 rel_s = max(0.0, seg_start + float(c["start"]) / lang_speed - sc_start)
                 rel_e = max(rel_s + 0.1, seg_start + float(c["end"]) / lang_speed - sc_start)
@@ -174,7 +197,7 @@ def build_language_props(
 
     tl_scenes = timeline["scenes"]
     gap = float(timeline.get("gap", 0.0))
-    cues_by_scene = _load_cues_by_scene(proj, lang, tl_scenes)
+    cues_by_scene = _load_cues_by_scene(proj, lang, timeline)
 
     theme_cfg = {**(sb.theme if sb else {}), **(proj.cfg.get("theme") or {})}
     theme = {
@@ -198,6 +221,31 @@ def build_language_props(
         card_type, card_payload = _default_card_for_scene(
             proj, sb, sc_spec, sid, lang, idx, bool(imgs)
         )
+        # Bilingual secondary headline (scheme 2): on the master-language
+        # render only, echo the secondary language's short card title under
+        # the main title. Set `video.secondary_lang` in project.yaml.
+        sec_lang = str(v.get("secondary_lang") or "")
+        master_lang = str(proj.cfg.get("master") or lang)
+        if (
+            sec_lang
+            and sec_lang != lang
+            and lang == master_lang
+            and sc_spec
+            and sc_spec.card
+        ):
+            sec_content = (sc_spec.card.content or {}).get(sec_lang)
+            if sec_content is not None:
+                sec_text = (
+                    sec_content.headline or sec_content.chart_title or sec_content.quote or ""
+                )
+                main_text = (
+                    card_payload.get("headline")
+                    or card_payload.get("chart_title")
+                    or card_payload.get("quote")
+                    or ""
+                )
+                if sec_text and sec_text != main_text:
+                    card_payload["secondary_headline"] = sec_text
 
         bg_mode = sc_spec.bg_mode if sc_spec else ("image" if imgs else "solid")
         bg_src = ""

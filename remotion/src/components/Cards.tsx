@@ -305,6 +305,30 @@ function beatStepFrames(durationInFrames: number, itemCount: number, fps: number
   return Math.max(minStep, Math.min(maxStep, raw));
 }
 
+// Bilingual secondary headline (scheme 2): small muted line under the main
+// title, injected by remotion_render.py from `video.secondary_lang` content.
+export const SecondaryHeadline: React.FC<{ scene: SceneProps; theme: ThemeProps }> = ({
+  scene,
+  theme,
+}) => {
+  const text = scene.card.secondary_headline;
+  if (!text) return null;
+  return (
+    <div
+      style={{
+        color: theme.muted,
+        opacity: 0.62,
+        fontSize: 19,
+        lineHeight: 1.4,
+        fontWeight: 600,
+        fontFamily: FONT_STACKS.en,
+      }}
+    >
+      {text}
+    </div>
+  );
+};
+
 export const TitleCard: React.FC<{ scene: SceneProps; theme: ThemeProps }> = ({
   scene,
   theme,
@@ -329,8 +353,19 @@ export const TitleCard: React.FC<{ scene: SceneProps; theme: ThemeProps }> = ({
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
   });
+  // Optional second beat (slide 2): after the title fades, a follow-up
+  // headline fades in and holds for the rest of a long scene slot.
+  const beat2Start = maxSec
+    ? Math.round((maxSec + 0.5) * fps)
+    : Math.round(durationInFrames * 0.5);
+  const beat2Opacity = interpolate(frame, [beat2Start, beat2Start + fps], [0, 1], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+  });
+  const beat2Y = interpolate(beat2Opacity, [0, 1], [16, 0]);
 
   return (
+    <div style={{ position: "relative", width: "100%" }}>
     <div
       style={{
         opacity: enter * exitOpacity,
@@ -376,9 +411,66 @@ export const TitleCard: React.FC<{ scene: SceneProps; theme: ThemeProps }> = ({
       >
         {renderHighlightedText(titleText, scene.card.highlight_terms, theme.accent)}
       </div>
+      <SecondaryHeadline scene={scene} theme={theme} />
       {scene.card.caption && (
         <div style={{ color: theme.muted, fontSize: 26, lineHeight: 1.45 }}>
           {scene.card.caption}
+        </div>
+      )}
+    </div>
+      {scene.card.beat2_headline && (
+        <div
+          style={{
+            position: "absolute",
+            inset: 0,
+            opacity: beat2Opacity,
+            transform: `translateY(${beat2Y}px)`,
+            display: "flex",
+            flexDirection: "column",
+            gap: 18,
+            justifyContent: "center",
+          }}
+        >
+          {(scene.card.beat2_kicker || scene.chapter) && (
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 12,
+                color: theme.accent,
+                fontSize: 22,
+                fontWeight: 700,
+                letterSpacing: "0.08em",
+              }}
+            >
+              <span
+                style={{
+                  width: 72,
+                  height: 4,
+                  backgroundColor: theme.accent,
+                  borderRadius: 2,
+                  display: "inline-block",
+                }}
+              />
+              <span>{scene.card.beat2_kicker || scene.chapter}</span>
+            </div>
+          )}
+          <div
+            style={{
+              color: theme.text,
+              fontSize: 52,
+              lineHeight: 1.28,
+              fontWeight: 800,
+              wordBreak: "break-word",
+            }}
+          >
+            {scene.card.beat2_headline}
+          </div>
+          {scene.card.beat2_caption && (
+            <div style={{ color: theme.muted, fontSize: 26, lineHeight: 1.45 }}>
+              {scene.card.beat2_caption}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -421,6 +513,7 @@ export const QuoteCard: React.FC<{ scene: SceneProps; theme: ThemeProps }> = ({
       >
         {renderHighlightedText(quoteText, scene.card.highlight_terms, theme.accent)}
       </div>
+      <SecondaryHeadline scene={scene} theme={theme} />
       {scene.card.attribution && (
         <div style={{ color: theme.muted, fontSize: 24 }}>
           — {scene.card.attribution}
@@ -451,6 +544,7 @@ export const TwoColumnCompare: React.FC<{
           {renderHighlightedText(scene.card.headline, scene.card.highlight_terms, theme.accent)}
         </div>
       )}
+      <SecondaryHeadline scene={scene} theme={theme} />
       <div style={{ display: "flex", gap: 24, width: "100%" }}>
         {[
           {
@@ -546,6 +640,7 @@ export const BulletList: React.FC<{ scene: SceneProps; theme: ThemeProps }> = ({
           {renderHighlightedText(scene.card.headline || scene.card.kicker, scene.card.highlight_terms, theme.accent)}
         </div>
       )}
+      <SecondaryHeadline scene={scene} theme={theme} />
       <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
         {items.map((item, idx) => {
           const itemReveal = spring({
@@ -598,6 +693,7 @@ export const StatChart: React.FC<{ scene: SceneProps; theme: ThemeProps }> = ({
           {renderHighlightedText(scene.card.chart_title || scene.card.headline, scene.card.highlight_terms, theme.accent)}
         </div>
       )}
+      <SecondaryHeadline scene={scene} theme={theme} />
       <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
         {bars.map((bar, idx) => {
           const grow = spring({
@@ -667,6 +763,7 @@ export const BigNumberCard: React.FC<{ scene: SceneProps; theme: ThemeProps }> =
           {renderHighlightedText(scene.card.headline || scene.card.kicker, scene.card.highlight_terms, theme.accent)}
         </div>
       )}
+      <SecondaryHeadline scene={scene} theme={theme} />
       <div style={{ display: "flex", gap: 24, width: "100%", alignItems: "stretch" }}>
         {stats.map((item, idx) => {
           const reveal = spring({
@@ -752,6 +849,7 @@ export const QuadrantChart: React.FC<{ scene: SceneProps; theme: ThemeProps }> =
           {renderHighlightedText(scene.card.chart_title || scene.card.headline, scene.card.highlight_terms, theme.accent)}
         </div>
       )}
+      <SecondaryHeadline scene={scene} theme={theme} />
       <div style={{ position: "relative", width: boxW, height: boxH }}>
         <svg width={boxW} height={boxH} style={{ display: "block" }}>
           <rect
@@ -882,6 +980,7 @@ export const FlowDiagram: React.FC<{ scene: SceneProps; theme: ThemeProps }> = (
           {renderHighlightedText(scene.card.headline || scene.card.kicker, scene.card.highlight_terms, theme.accent)}
         </div>
       )}
+      <SecondaryHeadline scene={scene} theme={theme} />
       <div style={{ display: "flex", alignItems: "center", gap: 10, width: "100%" }}>
         {steps.map((node, idx) => {
           const reveal = spring({
