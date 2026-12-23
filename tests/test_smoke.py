@@ -160,7 +160,7 @@ class EssayVideoStudioTests(unittest.TestCase):
                 self.assertTrue((proj_dir / "deliverables" / "publish.json").is_file())
                 publish_md = (proj_dir / "deliverables" / "publish.md").read_text(encoding="utf-8")
                 self.assertIn("Upload checklist", publish_md)
-                self.assertIn("Route B", publish_md)
+                self.assertIn("multi-language audio tracks", publish_md)
                 self.assertIn("yt-demo_zh.mp4", publish_md)
                 self.assertIn("yt-demo_en_track.m4a", publish_md)
 

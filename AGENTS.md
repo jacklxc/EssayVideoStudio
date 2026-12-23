@@ -20,7 +20,7 @@ Read [README.md](README.md), [LAYOUT.md](LAYOUT.md), and [skills/essay-video/SKI
 5. **Retention, Packaging & Distribution Guardrails**:
    - Jump straight into a concrete tension/contrast hook in `s01` (NEVER repeat the title verbatim; run `videoctl rewrite <id>` between `start` and `tts`).
    - Do NOT prefix titles with `[EP X]` numbering; leave a curiosity gap (do not spoil the conclusion in the title).
-   - YouTube Route B defaults `primary_lang` to the project `master` (e.g., `zh`) rather than `en`.
+   - YouTube multi-language audio (one video, per-language dub tracks) defaults `primary_lang` to the project `master` (e.g., `zh`) rather than `en`.
    - LinkedIn posts MUST NOT put URLs in the body — put links in the **first comment** (`videoctl social <id> --mode release`), and use `--mode seed` to test topics before full production.
    - Use `thumb --layout minimal --highlight <word>` for 4–8 big high-contrast chars on covers.
    - Mix narration with sidechain-ducked ambient BGM normalized to `-14 LUFS` (`mix`) and verify with `qc`.

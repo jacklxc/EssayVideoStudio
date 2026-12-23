@@ -124,7 +124,7 @@ def verify(p, location=None):
 def export(root, p):
     out = root / "deliverables"
     out.mkdir(parents=True, exist_ok=True)
-    # In shared-timeline (Route B) mode, export only the primary upload video (default: en) to avoid duplicate MP4s.
+    # In shared-timeline (multi-language audio) mode, export only the primary upload video (default: en) to avoid duplicate MP4s.
     video_langs = (
         {youtube.primary_upload_lang(p)} if p.timeline_policy == "scene_slot" else set(p.langs)
     )

@@ -63,7 +63,7 @@ def _probe_duration(path: Path) -> float:
 
 
 def primary_upload_lang(proj, langs: list[str] | None = None) -> str:
-    """Return the original-track language for YouTube Route B (default: project master, e.g. zh)."""
+    """Return the original-track language for YouTube multi-language audio (default: project master, e.g. zh)."""
     targets = langs or list(proj.langs)
     yt_cfg = proj.cfg.get("youtube") or {}
     configured = str(yt_cfg.get("primary_lang") or yt_cfg.get("base_lang") or "").strip()
@@ -216,7 +216,7 @@ def export_tracks(
         subtitle.build(proj, targets, timeline_path=tl_path, out_dir=out_dir)
 
         base_audio = dict(tracks_m4a).get(base_lang) or Path(tl_data["languages"][base_lang]["aligned"])
-        # Store the Route B base video once in deliverables/ to avoid an identical *_shared_*.mp4 duplicate.
+        # Store the multi-language-audio base video once in deliverables/ to avoid an identical *_shared_*.mp4 duplicate.
         base_mp4 = root / "deliverables" / f"{proj.name}_{base_lang}.mp4"
         base_mp4.parent.mkdir(parents=True, exist_ok=True)
         video._mux(silent, base_audio, base_mp4)
@@ -266,7 +266,7 @@ def _upload_checklist(root: Path, proj) -> list[str]:
     separate = [c for c in proj.langs if (d / f"{proj.name}_{c}.mp4").is_file()]
     if separate and not has_dubs:
         lines += [
-            "### Route A — separate video per language",
+            "### Separate video per language",
             "",
         ]
         for code in separate:
@@ -281,7 +281,7 @@ def _upload_checklist(root: Path, proj) -> list[str]:
         lines.append("")
     if multi.is_dir() and (has_dubs or shared_base.is_file() or multitrack_mp4.is_file()):
         lines += [
-            "### Route B — one video, YouTube multi-language audio tracks",
+            "### One video with multi-language audio tracks (YouTube)",
             "",
         ]
         if shared_base.is_file():

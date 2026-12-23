@@ -55,7 +55,7 @@ Use this skill for turning voice memos, book notes, or UTF-8 Markdown essays int
      ```
    - Generate YouTube publishing metadata (title, description with chapter timestamps & image credits, and keyword/tag list):
      - Write `projects/<id>/plan/publish.json` directly (with per-language `title`, `description`, `keywords`) and run `./toolchain/videoctl publish <id>`, or run `./toolchain/videoctl publish <id> --llm` to generate via the configured LLM. Outputs land in `deliverables/publish.md` and `deliverables/publish.json`.
-     - `publish.md` ends with a generated **upload checklist**: Route A (separate video per language: mp4 + cover + SRT + that language's metadata) and Route B (one shared-timeline video + per-language audio tracks & SRTs from `youtube_multitrack/`, uploaded via YouTube's multi-language audio feature).
+     - `publish.md` ends with a generated **upload checklist**: separate videos per language (mp4 + cover + SRT + that language's metadata) and one shared-timeline video with per-language audio tracks & SRTs from `youtube_multitrack/`, uploaded via YouTube's multi-language audio feature.
 6. **Promote (LinkedIn / X)**:
    - Pre-video topic test: run `./toolchain/videoctl social <id> --mode seed [--llm]` to generate a link-free 300–500 char LinkedIn post (`deliverables/linkedin_seed.md`) before committing full production time.
    - Release promotion: write `projects/<id>/plan/social.json` as `{lang: {linkedin, first_comment, twitter}}` (agent-drafted or via `./toolchain/videoctl social <id> --llm`), then run `./toolchain/videoctl social <id>`. Outputs: `deliverables/linkedin_post.md` and `deliverables/twitter_post.md`.
