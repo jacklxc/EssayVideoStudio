@@ -260,6 +260,10 @@ class EssayVideoV02Tests(unittest.TestCase):
             li_en = (root / "deliverables" / "linkedin_en.txt").read_text(encoding="utf-8")
             self.assertIn("[First comment]", li_en)
             self.assertIn("English audio track included", li_en)
+            x_en = (root / "deliverables" / "x_thread_en.txt").read_text(encoding="utf-8")
+            self.assertIn("=== 1/2 (Main post, no link)", x_en)
+            self.assertIn("=== 2/2 (Reply to 1/2, link included)", x_en)
+            self.assertIn("/280]", x_en)
 
             # Opt-in export_cn: true emits optional CN files as well
             proj_cn = SimpleNamespace(

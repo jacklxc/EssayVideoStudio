@@ -53,10 +53,12 @@ STYLE_GUIDE = (
     "- Keep claims faithful to the source text; invent no statistics.\n"
     "- No hashtags, no emoji, no AI-generation disclaimer in the post body.\n"
     "- X main account is English-only and prefers a concise `twitter_thread` (list of tweet "
-    "texts): first tweet is a sharp hook with NO URL; expand core insights in middle tweets; "
-    "the LAST tweet carries the video link (appended by the renderer as [link]) and notes "
-    "'English audio track included' for multi-language videos. Never put a URL in any tweet "
-    "except that appended link.\n"
+    "texts, posted as a stacked reply chain: 1/N main post -> reply to 1/N -> reply to 2/N ...): "
+    "put the SINGLE most arresting, contrarian, or mind-bending idea in Tweet 1 (NO link, NO "
+    "boring origin framing like 'in an essay I wrote'); expand one idea per reply; save any "
+    "origin twist and the video link (appended by the renderer as [link]) for the LAST reply, "
+    "noting 'English audio track included' for multi-language videos. Never put a URL in any "
+    "tweet except that appended link.\n"
     f"- Twitter posts must fit {X_LIMIT} weighted characters "
     "(CJK/fullwidth characters count 2; a URL counts 23) once the link is appended."
 )
@@ -81,6 +83,34 @@ def weighted_len(text: str) -> int:
         else:
             total += 1
     return total
+
+
+def _format_thread(thread: list[str], *, lang: str = "en") -> str:
+    """Format an X thread as an explicit stacked reply chain with weighted char counts."""
+    n = len(thread)
+    blocks: list[str] = []
+    for i, text in enumerate(thread, start=1):
+        is_last = i == n
+        w = weighted_len(text) + (URL_WEIGHT if is_last else 0)
+        if lang == "zh":
+            if i == 1:
+                role = "主帖，不放链接"
+            elif is_last:
+                role = f"回复 {i - 1}/{n}，含链接"
+            else:
+                role = f"回复 {i - 1}/{n}"
+        else:
+            if i == 1:
+                role = "Main post, no link"
+            elif is_last:
+                role = f"Reply to {i - 1}/{n}, link included"
+            else:
+                role = f"Reply to {i - 1}/{n}"
+        block = f"=== {i}/{n} ({role}) [{w}/{X_LIMIT}] ===\n{text}"
+        if is_last:
+            block += "\n[link]"
+        blocks.append(block)
+    return "\n\n".join(blocks)
 
 
 def has_url(text: str) -> bool:
@@ -227,11 +257,9 @@ def build_social(
         if thread:
             twitter_lines += [
                 "",
-                f"## {code}（thread ×{len(thread)}，末条含链接）",
+                f"## {code}（thread ×{len(thread)}，叠加回复，末条含链接）",
                 "",
-                "\n\n".join(thread),
-                "",
-                "[link]",
+                _format_thread(thread, lang=code),
             ]
         else:
             twitter_lines += ["", f"## {code}（{twitter_weighted}/{X_LIMIT} 含链接）", "", twitter, "", "[link]"]
@@ -262,9 +290,13 @@ def build_social(
             )
         thread_raw = entry.get("twitter_thread") or []
         thread = [str(t).strip() for t in thread_raw if str(t).strip()] if isinstance(thread_raw, list) else []
-        x_text = "\n\n".join(thread) if thread else str(entry.get("twitter", "")).strip()
-        if x_text:
-            proj_mod.write(out_dir / f"x_thread_{suffix}.txt", x_text + "\n\n[link]\n")
+        if thread:
+            x_out = _format_thread(thread, lang=lang) + "\n"
+        else:
+            x_single = str(entry.get("twitter", "")).strip()
+            x_out = (x_single + "\n\n[link]\n") if x_single else ""
+        if x_out:
+            proj_mod.write(out_dir / f"x_thread_{suffix}.txt", x_out)
 
     primary_social_lang = str(social_cfg.get("primary_lang") or ("en" if "en" in result else master))
     if primary_social_lang == "en":
