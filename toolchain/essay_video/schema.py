@@ -123,6 +123,17 @@ class FlowStep(BaseModel):
     highlight: bool = False
 
 
+class TitleBeat(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    at_s: float | None = Field(default=None, ge=0.0)
+    kicker: str = ""
+    headline: str = ""
+    caption: str = ""
+    secondary_headline: str = ""
+    tone: Literal["accent", "danger"] = "accent"
+
+
 class LocalizedCardContent(BaseModel):
     """Per-language display payload for a single Remotion scene card."""
 
@@ -149,6 +160,7 @@ class LocalizedCardContent(BaseModel):
     beat2_kicker: str = ""
     beat2_headline: str = ""
     beat2_caption: str = ""
+    beats: list[TitleBeat] = Field(default_factory=list)
 
 
 class SceneCard(BaseModel):

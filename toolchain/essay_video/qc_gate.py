@@ -294,6 +294,23 @@ def check_packaging_rules(
             ctype = (sc_spec.get("card") or {}).get("type", "")
             is_infographic = ctype in schema.INFOGRAPHIC_CARD_TYPES
             if slot_s > max_static_shot_s and not has_slots and not is_infographic:
+                card_content = ((sc_spec.get("card") or {}).get("content") or {}).get(lang) or {}
+                beats = card_content.get("beats") or []
+                if ctype == "TitleCard" and beats:
+                    starts = [
+                        float(b["at_s"]) if b.get("at_s") is not None else (slot_s * i / len(beats))
+                        for i, b in enumerate(beats)
+                    ]
+                    max_gap = max(
+                        (starts[i + 1] if i + 1 < len(starts) else slot_s) - starts[i]
+                        for i in range(len(starts))
+                    )
+                    if max_gap > max_static_shot_s:
+                        warnings.append(
+                            f"{lang}/{sid}: TitleCard beat gap {max_gap:.1f}s > {max_static_shot_s:.0f}s "
+                            f"(add another beat to keep opening pacing brisk)"
+                        )
+                    continue
                 warnings.append(
                     f"{lang}/{sid}: static {sc_spec.get('bg_mode', 'solid')}/{ctype or 'none'} "
                     f"lasts {slot_s:.1f}s > {max_static_shot_s:.0f}s (add slots or an infographic card)"

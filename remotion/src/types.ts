@@ -66,6 +66,15 @@ export const BgSlotSchema = z.object({
   loopFrames: z.number().int().positive().optional(),
 });
 
+export const TitleBeatSchema = z.object({
+  at_s: z.number().nonnegative().nullable().optional(),
+  kicker: z.string().default(""),
+  headline: z.string().default(""),
+  caption: z.string().default(""),
+  secondary_headline: z.string().default(""),
+  tone: z.enum(["accent", "danger"]).default("accent"),
+});
+
 export const CardPayloadSchema = z.object({
   kicker: z.string().default(""),
   headline: z.string().default(""),
@@ -88,6 +97,7 @@ export const CardPayloadSchema = z.object({
   beat2_kicker: z.string().default(""),
   beat2_headline: z.string().default(""),
   beat2_caption: z.string().default(""),
+  beats: z.array(TitleBeatSchema).default([]),
 });
 
 export const ScenePropsSchema = z.object({

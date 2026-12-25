@@ -10,6 +10,7 @@ Read [README.md](README.md), [LAYOUT.md](LAYOUT.md), and [skills/essay-video/SKI
 4. **Verify provenance**: Every delivered image must have `title`, `creator`, `license`, and `source`/`landing` recorded in `visuals/credits.json` and `visuals/credits.md`.
 5. **Respect hardware limits**: Check GPU/memory state before starting local ComfyUI jobs. Do not submit speculative GPU test jobs without user intent.
 6. **Keep private files out of Git**: `assets/`, `projects/`, `settings.yaml`, and `.env` are gitignored. Never stage or commit personal voice clips, manuscripts, or API keys.
+7. **Keep review artifacts inside the project**: Put all review/audition files (preview clips, extracted frames, audio A/B tests, cover drafts) under `projects/<id>/review/`. Never scatter `review_*` directories in the workspace root (`~/XiangciVideos/`).
 
 ## v0.2.0 Architecture Rules (Infographic-First + Retention Guardrails)
 
@@ -21,6 +22,11 @@ Read [README.md](README.md), [LAYOUT.md](LAYOUT.md), and [skills/essay-video/SKI
    - Jump straight into a concrete tension/contrast hook in `s01` (NEVER repeat the title verbatim; run `videoctl rewrite <id>` between `start` and `tts`).
    - Do NOT prefix titles with `[EP X]` numbering; leave a curiosity gap (do not spoil the conclusion in the title).
    - YouTube multi-language audio (one video, per-language dub tracks) defaults `primary_lang` to the project `master` (e.g., `zh`) rather than `en`.
-   - LinkedIn posts MUST NOT put URLs in the body — put links in the **first comment** (`videoctl social <id> --mode release`), and use `--mode seed` to test topics before full production.
+   - **Channel distribution matrix (keep English professional accounts decoupled from Chinese cold-start)**:
+     - **LinkedIn main account**: English-only Thought Leadership (not every episode — prioritize strong research/AI engineering pieces). Write a **shortened 150–250 word Feed Post** (never paste the full essay): (1) 1–2 line pre-fold hook, (2) 3 short paragraphs or 3 bullets (`<= 2` lines each), (3) 1 closing punchline + comment CTA (`Full essay & N-min video (English audio track included) in the comments.`), (4) **NO URLs in the body** — links go in the **first comment**. Attach 1 minimal English slide chart from the video.
+     - **X main account**: English-only concise Thread (`twitter_thread`, Tweet 1 with NO URL, last tweet with `[link]` + `English audio track included`) + 1–2 minimal English slide charts. Never mix Chinese posts into the English main account.
+     - **Chinese main-track cold-start**: route to native Chinese surfaces instead (Bilibili full video upload, Xiaohongshu 3–4 slide chart carousel + ~300-char CN note, or an optional separate pure-CN X alt account via `social.export_cn: true`).
+     - No AI-generation disclaimers in post bodies, video descriptions, or blog posts unless explicitly requested.
+   - Use `videoctl social <id> --mode release` (exports `linkedin_en.txt` / `x_thread_en.txt` by default) and `--mode seed` to test topics before full production.
    - Use `thumb --layout minimal --highlight <word>` for 4–8 big high-contrast chars on covers.
    - Mix narration with sidechain-ducked ambient BGM normalized to `-14 LUFS` (`mix`) and verify with `qc`.

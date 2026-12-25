@@ -34,6 +34,7 @@ const DEFAULT_SCENE: EpisodeProps["scenes"][number] = {
     beat2_kicker: "",
     beat2_headline: "",
     beat2_caption: "",
+    beats: [],
   },
   bgMode: "solid",
   bgSrc: "",

@@ -345,6 +345,145 @@ export const TitleCard: React.FC<{ scene: SceneProps; theme: ThemeProps }> = ({
   const enter = spring({ frame, fps, config: { damping: 18, stiffness: 120 } });
   const translateY = interpolate(enter, [0, 1], [18, 0]);
   const titleText = scene.card.headline || scene.card.quote;
+
+  // Multi-beat mode: progressive beats prevent static 20-30s opening freezes.
+  const rawBeats = scene.card.beats ?? [];
+  if (rawBeats.length > 0) {
+    const n = rawBeats.length;
+    const starts = rawBeats.map((b, i) =>
+      b.at_s != null
+        ? Math.round(b.at_s * fps)
+        : Math.round((durationInFrames * i) / n),
+    );
+    const xf = Math.max(8, Math.round(fps * 0.45));
+    return (
+      <div style={{ position: "relative", width: "100%", minHeight: 280 }}>
+        {rawBeats.map((beat, i) => {
+          const st = starts[i];
+          const en = i < n - 1 ? starts[i + 1] : durationInFrames;
+          const isFirst = i === 0;
+          const isLast = i === n - 1;
+          const fadeIn = isFirst
+            ? spring({ frame, fps, config: { damping: 18, stiffness: 130 } })
+            : interpolate(frame, [st, st + xf], [0, 1], {
+                extrapolateLeft: "clamp",
+                extrapolateRight: "clamp",
+              });
+          const fadeOut = isLast
+            ? 1
+            : interpolate(frame, [en - Math.round(xf * 0.6), en], [1, 0], {
+                extrapolateLeft: "clamp",
+                extrapolateRight: "clamp",
+              });
+          const opacity = fadeIn * fadeOut;
+          if (opacity <= 0.01) return null;
+          const ty = interpolate(fadeIn, [0, 1], [20, 0]);
+          const accentColor = beat.tone === "danger" ? "#EF4444" : theme.accent;
+          const barW = interpolate(Math.max(0, frame - st), [0, Math.round(fps * 0.6)], [0, 72], {
+            extrapolateLeft: "clamp",
+            extrapolateRight: "clamp",
+          });
+          const secText = beat.secondary_headline || (isFirst ? scene.card.secondary_headline : "");
+          const secStack = /[\u3040-\u30ff]/.test(secText)
+            ? FONT_STACKS.ja
+            : /[\u4e00-\u9fff]/.test(secText)
+              ? FONT_STACKS.zh
+              : FONT_STACKS.en;
+          return (
+            <div
+              key={i}
+              style={{
+                position: "absolute",
+                inset: 0,
+                opacity,
+                transform: `translateY(${ty}px)`,
+                display: "flex",
+                flexDirection: "column",
+                gap: 16,
+                justifyContent: "center",
+              }}
+            >
+              {(beat.kicker || scene.chapter) && (
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 12,
+                    color: accentColor,
+                    fontSize: 22,
+                    fontWeight: 700,
+                    letterSpacing: "0.08em",
+                    textTransform: "uppercase",
+                  }}
+                >
+                  <span
+                    style={{
+                      width: barW,
+                      height: 4,
+                      backgroundColor: accentColor,
+                      borderRadius: 2,
+                      display: "inline-block",
+                    }}
+                  />
+                  <span>{beat.kicker || scene.chapter}</span>
+                </div>
+              )}
+              <div
+                style={{
+                  color: beat.tone === "danger" ? "#FCA5A5" : theme.text,
+                  fontSize: isFirst ? 56 : 52,
+                  lineHeight: 1.24,
+                  fontWeight: 800,
+                  wordBreak: "break-word",
+                }}
+              >
+                {renderHighlightedText(
+                  beat.headline,
+                  scene.card.highlight_terms,
+                  accentColor,
+                )}
+              </div>
+              {secText && (
+                <div
+                  style={{
+                    color: theme.muted,
+                    opacity: 0.72,
+                    fontSize: 20,
+                    lineHeight: 1.4,
+                    fontWeight: 600,
+                    fontFamily: secStack,
+                  }}
+                >
+                  {secText}
+                </div>
+              )}
+              {beat.caption && (
+                <div style={{ color: theme.muted, fontSize: 25, lineHeight: 1.45 }}>
+                  {beat.caption}
+                </div>
+              )}
+              {/* Subtle step-progress dots so viewers feel forward momentum */}
+              <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+                {rawBeats.map((_, di) => (
+                  <span
+                    key={di}
+                    style={{
+                      width: di === i ? 28 : 8,
+                      height: 6,
+                      borderRadius: 3,
+                      backgroundColor:
+                        di === i ? accentColor : di < i ? "rgba(255,255,255,0.42)" : "rgba(255,255,255,0.16)",
+                    }}
+                  />
+                ))}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
   // Auto-fade long TitleCards (default 4.0s) so an English/title card never squats over a 30s intro
   const maxSec = scene.card.max_duration_s ?? (scene.bgMode === "solid" ? null : 4.0);
   let exitOpacity = 1;

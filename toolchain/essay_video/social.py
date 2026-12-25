@@ -1,15 +1,29 @@
 """Social promotion drafts (LinkedIn / X) for finished projects or pre-video topic tests.
 
-House style (v0.2.0):
-- One post per language, localized rather than translated — each edition reads natively.
-- LinkedIn: NO external links in the post body (avoids reach suppression and 15s polite-click
-  bounce pollution on YouTube). Put the video/essay link in the FIRST COMMENT instead.
-- Supports `mode="seed"` to draft a standalone 300-500 char native topic-test post before
+House style (distribution matrix):
+- Author's existing LinkedIn and X main accounts are English-only:
+  - LinkedIn main account: English Thought Leadership, SHORTENED Feed Post
+    (150-250 words, never paste the full essay). 4-part template:
+      1) 1-2 line pre-fold hook (concrete contrast/tension, no lecturing)
+      2) 3 very short paragraphs or 3 bullets (<=2 lines each, mobile-scannable)
+      3) 1 closing punchline + light pointer to comments ("Full essay & N-min video
+         (English audio track included) in the comments.")
+      4) Zero URLs in the body — put video/blog links in the FIRST COMMENT.
+    Pair with 1 minimal English slide chart from the video.
+  - X main account: English-only concise Thread (or single post) + 1-2 minimal English
+    slide charts. First tweet = hook with NO URL; final tweet carries [link] and notes
+    "English audio track included".
+- Chinese distribution stays decoupled on native Chinese platforms (Bilibili full video,
+  Xiaohongshu slide carousel + short CN note, optional separate pure-CN X alt account);
+  never mix Chinese posts into English main accounts. Set `social.export_cn: true` in
+  `project.yaml` to also emit paste-ready `linkedin_cn.txt` / `x_thread_cn.txt`.
+- One entry per language in `plan/social.json`, localized rather than translated.
+- Supports `mode="seed"` to draft a standalone pre-video topic-test post before
   investing GPU/time in a full video.
 - X/Twitter posts are validated against the weighted 280-character limit
   (CJK/fullwidth characters count 2, every URL counts 23).
-- No hashtags or emoji by default; AI-generation disclosure lives in the video
-  description, not the post body, unless the author opts in.
+- No hashtags or emoji by default; no AI-generation disclaimer in post body or video
+  description unless the author explicitly opts in.
 """
 from __future__ import annotations
 
@@ -28,28 +42,32 @@ _URL_RE = re.compile(r"(?:https?://\S+|\b(?:lnkd\.in|bit\.ly|tinyurl\.com|t\.co)
 STYLE_GUIDE = (
     "Write social promotion posts for a completed video essay. Rules:\n"
     "- One entry per language; localize for each audience, never translate literally.\n"
-    "- LinkedIn MUST NOT contain any URL or external link in the post body. Put a short "
-    "pointer like '完整视频和文字版放在评论区' / 'Full video and essay link in the first comment' "
-    "at the end of the body, and provide the link blurb in `first_comment`.\n"
-    "- Structure: (1) a concrete personal tension or counter-intuitive hook; (2) two to four "
-    "concise first-person reflections; (3) one discussion question or comment pointer.\n"
+    "- LinkedIn main account is English-only Thought Leadership: write a SHORTENED Feed Post "
+    "(150-250 English words, NEVER paste the full essay) using the 4-part template:\n"
+    "  (1) 1-2 line pre-fold hook (concrete contrast or tension, no lecturing);\n"
+    "  (2) 3 very short paragraphs or 3 bullet points (<= 2 lines each, mobile-scannable);\n"
+    "  (3) 1 closing punchline + light CTA ('Full essay & N-min video (English audio track "
+    "included) in the comments.');\n"
+    "  (4) ZERO URLs in the post body — put blog and video links in `first_comment`.\n"
+    "- Non-English LinkedIn entries follow the same link-free body + first_comment rule.\n"
     "- Keep claims faithful to the source text; invent no statistics.\n"
-    "- No hashtags, no emoji, no AI-disclosure in the post body.\n"
-    "- X may be a thread: optional `twitter_thread` (list of tweet texts). First tweet is a "
-    "short hook (<= ~100 chars) with NO link; expand the argument in middle tweets; the LAST "
-    "tweet carries the video link (appended by the renderer as [link]). Never put a URL in "
-    "any tweet except that appended link.\n"
+    "- No hashtags, no emoji, no AI-generation disclaimer in the post body.\n"
+    "- X main account is English-only and prefers a concise `twitter_thread` (list of tweet "
+    "texts): first tweet is a sharp hook with NO URL; expand core insights in middle tweets; "
+    "the LAST tweet carries the video link (appended by the renderer as [link]) and notes "
+    "'English audio track included' for multi-language videos. Never put a URL in any tweet "
+    "except that appended link.\n"
     f"- Twitter posts must fit {X_LIMIT} weighted characters "
     "(CJK/fullwidth characters count 2; a URL counts 23) once the link is appended."
 )
 
 SEED_STYLE_GUIDE = (
-    "Write standalone pre-video topic-test posts for LinkedIn (native 300-500 CJK chars or "
-    "~150-220 English words) BEFORE producing the full video. Rules:\n"
+    "Write standalone pre-video topic-test posts for LinkedIn (~150-220 English words or "
+    "native 300-500 CJK chars) BEFORE producing the full video. Rules:\n"
     "- Zero external links in the body.\n"
-    "- Open with a sharp lived experience or counter-intuitive contrast.\n"
+    "- Open with a sharp lived experience or counter-intuitive contrast (first 1-2 lines).\n"
     "- End with a specific question that invites debate in the comments.\n"
-    "- No hashtags, no emoji, no AI-disclosure."
+    "- No hashtags, no emoji, no AI-generation disclaimer."
 )
 
 
@@ -189,6 +207,7 @@ def build_social(
         comment_text = first_comment or default_comment
         result[code] = {
             "linkedin_chars": len(linkedin),
+            "linkedin_words": len(linkedin.split()),
             "linkedin_link_in_comment": True,
             "twitter_weighted_with_link": twitter_weighted,
             **({"twitter_thread_tweets": len(thread)} if thread else {}),
@@ -220,39 +239,58 @@ def build_social(
     proj_mod.write(out_dir / "linkedin_post.md", "\n".join(linkedin_lines) + "\n")
     proj_mod.write(out_dir / "twitter_post.md", "\n".join(twitter_lines) + "\n")
 
-    # Paste-ready Chinese exports (author's main accounts publish pure
-    # Chinese; links only in LinkedIn first comment / X thread last tweet).
-    master = str((getattr(proj, "cfg", {}) or {}).get("master") or "zh")
-    if master in result:
-        entry = plan_social.get(master, {}) if isinstance(plan_social, dict) else {}
+    # Paste-ready exports: default to English for LinkedIn & X main accounts
+    # (never mix Chinese into English-only main accounts). Export Chinese drafts
+    # (`linkedin_cn.txt` / `x_thread_cn.txt`) only when `social.export_cn: true`
+    # for separate CN channels (e.g. a dedicated CN X alt account).
+    cfg = getattr(proj, "cfg", {}) or {}
+    social_cfg = cfg.get("social") or {}
+    master = str(cfg.get("master") or "zh")
+
+    def _export_paste_ready(lang: str, suffix: str, comment_label: str) -> None:
+        if lang not in result:
+            return
+        entry = plan_social.get(lang, {}) if isinstance(plan_social, dict) else {}
         body = str(entry.get("linkedin", "")).strip()
         comment = str(entry.get("first_comment", "")).strip() or (
-            "完整视频与文字版：[link]" if master == "zh" else "Full video and essay: [link]"
+            "完整视频与文字版：[link]" if lang == "zh" else "Full essay & video (English audio track included): [link]"
         )
         if body:
             proj_mod.write(
-                out_dir / "linkedin_cn.txt",
-                body + f"\n\n【评论区第一条】{comment}\n",
+                out_dir / f"linkedin_{suffix}.txt",
+                body + f"\n\n{comment_label}{comment}\n",
             )
         thread_raw = entry.get("twitter_thread") or []
         thread = [str(t).strip() for t in thread_raw if str(t).strip()] if isinstance(thread_raw, list) else []
         x_text = "\n\n".join(thread) if thread else str(entry.get("twitter", "")).strip()
         if x_text:
-            proj_mod.write(out_dir / "x_thread_cn.txt", x_text + "\n\n[link]\n")
-        # Summary card: one representative frame from the master render.
-        summary_s = ((getattr(proj, "cfg", {}) or {}).get("social") or {}).get("summary_frame_s")
-        master_mp4 = out_dir / f"{root.name}_{master}.mp4"
-        if summary_s is not None and master_mp4.is_file():
-            import subprocess
+            proj_mod.write(out_dir / f"x_thread_{suffix}.txt", x_text + "\n\n[link]\n")
 
-            subprocess.run(
-                [
-                    "ffmpeg", "-y", "-v", "error",
-                    "-ss", str(summary_s), "-i", str(master_mp4),
-                    "-frames:v", "1", str(out_dir / "summary_card.png"),
-                ],
-                capture_output=True,
-                check=False,
-            )
+    primary_social_lang = str(social_cfg.get("primary_lang") or ("en" if "en" in result else master))
+    if primary_social_lang == "en":
+        _export_paste_ready("en", "en", "[First comment] ")
+    elif primary_social_lang == "zh":
+        _export_paste_ready("zh", "cn", "【评论区第一条】")
+    else:
+        _export_paste_ready(primary_social_lang, primary_social_lang, "[First comment] ")
+
+    if bool(social_cfg.get("export_cn", False)) and primary_social_lang != "zh":
+        _export_paste_ready("zh", "cn", "【评论区第一条】")
+
+    # Summary card: one representative frame from the master render.
+    summary_s = social_cfg.get("summary_frame_s")
+    master_mp4 = out_dir / f"{root.name}_{master}.mp4"
+    if summary_s is not None and master_mp4.is_file():
+        import subprocess
+
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-v", "error",
+                "-ss", str(summary_s), "-i", str(master_mp4),
+                "-frames:v", "1", str(out_dir / "summary_card.png"),
+            ],
+            capture_output=True,
+            check=False,
+        )
     print(f"SOCIAL {out_dir}")
     return result

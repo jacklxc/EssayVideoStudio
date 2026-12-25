@@ -224,6 +224,51 @@ class EssayVideoV02Tests(unittest.TestCase):
             self.assertEqual(seed_res["zh"]["mode"], "seed")
             self.assertTrue((root / "deliverables" / "linkedin_seed.md").is_file())
 
+    def test_social_defaults_to_english_exports_and_opt_in_cn(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "plan").mkdir(parents=True)
+            (root / "plan" / "social.json").write_text(
+                json.dumps(
+                    {
+                        "zh": {
+                            "linkedin": "中文短帖正文，无外链。",
+                            "first_comment": "完整视频：[link]",
+                            "twitter_thread": ["中文第一条。", "中文第二条。"],
+                        },
+                        "en": {
+                            "linkedin": "Hook line here.\n\nPoint one.\n\nPoint two.\n\nFull essay and video in the comments.",
+                            "first_comment": "Full essay & video (English audio track included): [link]",
+                            "twitter_thread": [
+                                "Hook tweet with no link.",
+                                "Second tweet with insight. English audio track included:",
+                            ],
+                        },
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            # Default: exports English paste-ready files, not CN files
+            proj_default = SimpleNamespace(langs=["zh", "en"], name="demo", cfg={"master": "zh"})
+            res = social.build_social(root, proj_default)
+            self.assertIn("linkedin_words", res["en"])
+            self.assertTrue((root / "deliverables" / "linkedin_en.txt").is_file())
+            self.assertTrue((root / "deliverables" / "x_thread_en.txt").is_file())
+            self.assertFalse((root / "deliverables" / "linkedin_cn.txt").exists())
+            self.assertFalse((root / "deliverables" / "x_thread_cn.txt").exists())
+            li_en = (root / "deliverables" / "linkedin_en.txt").read_text(encoding="utf-8")
+            self.assertIn("[First comment]", li_en)
+            self.assertIn("English audio track included", li_en)
+
+            # Opt-in export_cn: true emits optional CN files as well
+            proj_cn = SimpleNamespace(
+                langs=["zh", "en"], name="demo", cfg={"master": "zh", "social": {"export_cn": True}}
+            )
+            social.build_social(root, proj_cn)
+            self.assertTrue((root / "deliverables" / "linkedin_cn.txt").is_file())
+            self.assertTrue((root / "deliverables" / "x_thread_cn.txt").is_file())
+
     def test_script_rewrite_punctuation_and_backup_apply(self) -> None:
         cleaned = script_rewrite.optimize_tts_punctuation("AI 很强——但周报还是写不好 ， 为什么？", "zh")
         self.assertNotIn("——", cleaned)

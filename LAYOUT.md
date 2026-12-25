@@ -23,7 +23,8 @@ EssayVideoStudio/
     visuals/candidates/            # Candidate stock/archive downloads + index.html review page
     visuals/final/<scene_id>/      # Final 2560x1440 16:9 images
     visuals/credits.json|md        # Per-image attribution and license provenance
-    deliverables/                  # Final .mp4, _thumb.jpg, .srt, credits.*, publish.md (+upload checklist), linkedin_post.md, twitter_post.md
+    review/                        # Project-local review artifacts (previews, frames, A/B audio); never create review_* in workspace root
+    deliverables/                  # Final .mp4, _thumb.jpg, .srt, credits.*, publish.md (+upload checklist), linkedin_post.md, twitter_post.md, linkedin_en.txt, x_thread_en.txt (optional *_cn.txt via social.export_cn: true)
     work/                          # Speech ASR reports, render cache, lock, last-run.json
 ```
 
